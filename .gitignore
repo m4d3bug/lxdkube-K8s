@@ -1,0 +1,6 @@
+# Editor and OS leftovers. Everything else in this repository is meant to be tracked.
+.DS_Store
+*~
+*.swp
+.idea/
+.vscode/

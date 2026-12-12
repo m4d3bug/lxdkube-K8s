@@ -1,0 +1,37 @@
+# containerd 2.x configuration for Kubernetes: only the deltas from the built-in defaults.
+# Everything not listed here keeps the upstream default of the installed release.
+#
+# version 4 is the schema containerd 2.4 reads natively (a version-3 file is still
+# accepted, with a "configuration migrated" warning on every start).
+#
+# The containerd.io package ships this path with `disabled_plugins = ["cri"]` because
+# Docker owns the CRI there. This file replaces it, which re-enables CRI.
+#
+# The three options below are the whole container runtime side of the LXC boundary.
+# The masters are unprivileged containers: root inside them holds capabilities in the
+# container's user namespace only, and the kernel checks two of them against the
+# initial user namespace:
+#
+#   SystemdCgroup = true     runc places every pod and shim under a systemd scope, the
+#                            same cgroup manager the kubelet uses. The container's
+#                            systemd already owns the delegated cgroup subtree.
+#   restrict_oom_score_adj   The CRI plugin gives every pod sandbox oom_score_adj -999.
+#                            Lowering it needs CAP_SYS_RESOURCE in the initial user
+#                            namespace, so runc dies with
+#                            "nsexec: failed to update /proc/self/oom_score_adj:
+#                            Permission denied". With this option containerd clamps the
+#                            value to its own (0) instead. Consequence: the OOM killer
+#                            no longer favours the control plane under memory pressure.
+#   disable_apparmor         Loading the default profile cri-containerd.apparmor.d
+#                            needs CAP_MAC_ADMIN in the initial user namespace.
+#
+# The snapshotter stays `overlayfs`: preflight proves the container can mount overlayfs.
+
+version = 4
+
+[plugins.'io.containerd.cri.v1.runtime']
+  disable_apparmor = true
+  restrict_oom_score_adj = true
+
+  [plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc.options]
+    SystemdCgroup = true

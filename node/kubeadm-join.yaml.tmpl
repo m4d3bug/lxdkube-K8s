@@ -1,0 +1,23 @@
+# Second and third control-plane node. Rendered by `lxdkube bootstrap` into
+# /etc/lxdkube/kubeadm-join.yaml and consumed as `kubeadm join --config ...`.
+apiVersion: kubeadm.k8s.io/v1beta4
+kind: JoinConfiguration
+nodeRegistration:
+  name: "@@NODE_NAME@@"
+  criSocket: unix:///run/containerd/containerd.sock
+  # Rendered from cluster.env as a YAML flow sequence: [] or ["SystemVerification"].
+  ignorePreflightErrors: @@IGNORE_PREFLIGHT_ERRORS@@
+discovery:
+  bootstrapToken:
+    # Discovery goes through the VIP as well: joining proves the VIP is serving.
+    apiServerEndpoint: "@@VIP@@:6443"
+    token: "@@TOKEN@@"
+    # Pin the cluster CA: no unsafeSkipCAVerification.
+    caCertHashes:
+      - "@@CA_CERT_HASH@@"
+controlPlane:
+  localAPIEndpoint:
+    advertiseAddress: "@@NODE_IP@@"
+    bindPort: 6443
+  # Downloads the control-plane certificates from kubeadm-certs (valid for 2 h after init).
+  certificateKey: "@@CERTIFICATE_KEY@@"

@@ -1,0 +1,33 @@
+# `kubectl apply -k` overlay over the upstream Calico manifest.
+# calico.yaml is downloaded by `lxdkube bootstrap` (pinned and checksum-verified in
+# cluster.env) and placed next to this file; it is deliberately not vendored here.
+resources:
+  - calico.yaml
+patches:
+  - target:
+      group: apps
+      version: v1
+      kind: DaemonSet
+      name: calico-node
+      namespace: kube-system
+    patch: |-
+      apiVersion: apps/v1
+      kind: DaemonSet
+      metadata:
+        name: calico-node
+        namespace: kube-system
+      spec:
+        template:
+          spec:
+            containers:
+              - name: calico-node
+                env:
+                  # Must equal networking.podSubnet of the kubeadm ClusterConfiguration.
+                  - name: CALICO_IPV4POOL_CIDR
+                    value: "@@POD_CIDR@@"
+                  # The masters share one L2 segment (the Incus bridge): pod-to-pod traffic
+                  # between them is plain routing, advertised over BGP. IP-in-IP is only
+                  # used for nodes on other subnets, which keeps it available without making
+                  # the tunnel device part of the hot path.
+                  - name: CALICO_IPV4POOL_IPIP
+                    value: CrossSubnet

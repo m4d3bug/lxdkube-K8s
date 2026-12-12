@@ -1,0 +1,12 @@
+# Rules for `yamllint -c .yamllint.yaml .` (the same command runs in CI).
+extends: default
+rules:
+  # The files are Kubernetes manifests and profiles, each starting with its own `kind:`
+  # or `config:`; a `---` document start is not their convention.
+  document-start: disable
+  # Manifests carry comments and long image references.
+  line-length:
+    max: 160
+  # `on:` is a GitHub Actions key.
+  truthy:
+    check-keys: false

@@ -1,0 +1,44 @@
+# Kubernetes control-plane node (Incus / LXD profile).
+#
+# Applied by `lxdkube create`; every @@NAME@@ is rendered from cluster.env.
+# The three masters run as UNPRIVILEGED containers: root inside is an unprivileged
+# host UID, so a compromised master owns nothing on the host.
+config:
+  # Start with the host. Together with the static pods and the persisted state on
+  # the container rootfs this is what makes the cluster reboot-proof.
+  boot.autostart: "true"
+
+  # Resource ceiling == the Node's capacity.
+  limits.cpu: "@@MASTER_CPU@@"
+  limits.memory: "@@MASTER_MEMORY@@"
+  limits.memory.swap: "false"
+
+  # The kernel modules the masters need are loaded by the host itself at boot
+  # (host/k8s-modules.conf), not per container: one list, one boot-time guarantee,
+  # and it works the same under LXD.
+
+  # Own host UID range per master: masters cannot read each other's files and do not
+  # share the per-user inotify accounting.
+  security.idmap.isolated: "true"
+  # Let containerd/runc create namespaces, cgroups and mounts inside the container.
+  security.nesting: "true"
+  security.privileged: "false"
+description: Kubernetes control-plane node (unprivileged, reboot-proof)
+devices:
+  boot:
+    type: disk
+    source: /boot
+    path: /boot
+    readonly: true
+  eth0:
+    name: eth0
+    network: "@@BRIDGE@@"
+    type: nic
+  kmsg:
+    type: unix-char
+    source: /dev/kmsg
+    path: /dev/kmsg
+  root:
+    type: disk
+    path: /
+    pool: "@@STORAGE_POOL@@"
