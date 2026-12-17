@@ -16,3 +16,5 @@ jobs:
           sudo apt-get install -y shellcheck yamllint
       - name: Lint
         run: ./tools/lint.sh
+      - name: Test bootstrap retries
+        run: bash tools/test-bootstrap.sh
