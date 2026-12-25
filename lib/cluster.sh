@@ -18,6 +18,15 @@ CALICO_MANIFEST_URL=${CALICO_MANIFEST_URL:-https://raw.githubusercontent.com/pro
 CALICO_IMAGE_PREFIX=${CALICO_IMAGE_PREFIX:-quay.io/calico}
 
 LXC=${LXC:-incus}
+ETCD_FSYNC_MAX_MS=${ETCD_FSYNC_MAX_MS:-10}
+[[ $ETCD_FSYNC_MAX_MS =~ ^[0-9]+$ ]] || die "ETCD_FSYNC_MAX_MS must be an integer (ms, or 0 for warn-only), got '$ETCD_FSYNC_MAX_MS'"
+
+PVE_UNPRIVILEGED=${PVE_UNPRIVILEGED:-1}
+PVE_DISK_SIZE=${PVE_DISK_SIZE:-24}
+PVE_GATEWAY=${PVE_GATEWAY:-${BRIDGE_CIDR%/*}}
+PVE_NAMESERVER=${PVE_NAMESERVER:-$PVE_GATEWAY}
+
+is_pve() { [ "$LXC" = pve ]; }
 
 # MASTERS=("name=ipv4" ...) -> NODE_NAMES[i] / NODE_IPS[i]
 NODE_NAMES=()
@@ -30,6 +39,14 @@ for pair in "${MASTERS[@]}"; do
     NODE_IPS+=("${BASH_REMATCH[3]}")
 done
 [ "${#NODE_NAMES[@]}" -eq 3 ] || die "etcd quorum needs exactly 3 masters, got ${#NODE_NAMES[@]}"
+
+if is_pve; then
+    [ "${#PVE_HOSTS[@]}" -eq 3 ] 2>/dev/null || PVE_HOSTS=("local" "local" "local")
+    [ "${#PVE_CTIDS[@]}" -eq 3 ] 2>/dev/null || die "PVE_CTIDS must list 3 container IDs matching MASTERS"
+    for ctid in "${PVE_CTIDS[@]}"; do
+        [[ $ctid =~ ^[0-9]+$ ]] || die "PVE_CTIDS entries must be numeric VMIDs, got '$ctid'"
+    done
+fi
 
 # All cluster addresses must sit in the bridge's subnet.
 ipv4_to_int() {
@@ -59,25 +76,128 @@ HOST_MODULES=$(sed -e 's/#.*//' "$ROOT/host/k8s-modules.conf" | tr -s '[:space:]
 # int_to_ipv4 N -> dotted quad (inverse of ipv4_to_int).
 int_to_ipv4() { echo "$(($1 >> 24 & 255)).$(($1 >> 16 & 255)).$(($1 >> 8 & 255)).$(($1 & 255))"; }
 
-# ic ARGS... -> run the container manager CLI.
+# memory_mib VALUE -> integer MiB for PVE `pct create --memory` (accepts 4GiB, 4G, 4096MiB, 4096).
+memory_mib() {
+    awk -v s="$1" 'BEGIN {
+        if (s ~ /^[0-9]+(GiB|G)$/) { gsub(/(GiB|G)$/, "", s); print s * 1024 }
+        else if (s ~ /^[0-9]+(MiB|M)$/) { gsub(/(MiB|M)$/, "", s); print s + 0 }
+        else if (s ~ /^[0-9]+$/) { print s + 0 }
+        else exit 1
+    }' || die "invalid memory size '$1'"
+}
+
+node_index() {
+    local i
+    for i in "${!NODE_NAMES[@]}"; do
+        if [ "${NODE_NAMES[i]}" = "$1" ]; then echo "$i"; return 0; fi
+    done
+    die "unknown master '$1'"
+}
+
+pve_host_of() { echo "${PVE_HOSTS[$(node_index "$1")]}"; }
+pve_ctid_of() { echo "${PVE_CTIDS[$(node_index "$1")]}"; }
+
+pve_unique_hosts() {
+    local h seen=""
+    for h in "${PVE_HOSTS[@]}"; do
+        case " $seen " in *" $h "*) continue ;; esac
+        seen="$seen $h"
+        echo "$h"
+    done
+}
+
+# host_run HOST COMMAND... -> run COMMAND on local host or via root SSH to remote PVE host.
+host_run() {
+    local host=$1 qargs
+    shift
+    if [ "$host" = local ]; then
+        "$@"
+    else
+        qargs=$(printf '%q ' "$@")
+        ssh -o BatchMode=yes "root@$host" "$qargs"
+    fi
+}
+
+# host_push_file HOST LOCAL REMOTE -> copy a file to local path or remote PVE host.
+host_push_file() {
+    local host=$1 src=$2 dst=$3
+    if [ "$host" = local ]; then
+        cp "$src" "$dst"
+    else
+        scp -q "$src" "root@$host:$dst"
+    fi
+}
+
+# pve_pct NAME ARGS... -> run `pct <ARGS...> <CTID>` on the PVE host owning NAME.
+pve_pct() {
+    local name=$1 host ctid
+    shift
+    host=$(pve_host_of "$name")
+    ctid=$(pve_ctid_of "$name")
+    host_run "$host" pct "$@" "$ctid"
+}
+
+# ic ARGS... -> run the container manager CLI (Incus/LXD only).
 ic() { "$LXC" "$@"; }
 
 # in_node NAME [--] COMMAND... -> run COMMAND inside container NAME.
 in_node() {
-    local name=$1
+    local name=$1 host ctid qargs
     shift
     [ "${1:-}" != -- ] || shift
-    "$LXC" exec "$name" -- "$@"
+    if is_pve; then
+        host=$(pve_host_of "$name")
+        ctid=$(pve_ctid_of "$name")
+        if [ "$host" = local ]; then
+            pct exec "$ctid" -- "$@"
+        else
+            qargs=$(printf '%q ' "$@")
+            ssh -o BatchMode=yes "root@$host" "pct exec $ctid -- $qargs"
+        fi
+    else
+        "$LXC" exec "$name" -- "$@"
+    fi
 }
 
 # push_file NAME LOCAL REMOTE -> copy a file into container NAME (quietly).
 push_file() {
-    "$LXC" file push "$2" "$1$3" >/dev/null 2>&1 || die "failed to push $2 into $1:$3"
+    local name=$1 src=$2 dst=$3 host ctid tmp
+    if is_pve; then
+        host=$(pve_host_of "$name")
+        ctid=$(pve_ctid_of "$name")
+        if [ "$host" = local ]; then
+            pct push "$ctid" "$src" "$dst" >/dev/null 2>&1 || die "failed to push $src into $name:$dst"
+        else
+            tmp="/tmp/.lxdkube-push-${ctid}-$$"
+            if ! (scp -q "$src" "root@$host:$tmp" >/dev/null 2>&1 \
+                && ssh -o BatchMode=yes "root@$host" "pct push $ctid $(printf '%q' "$tmp") $(printf '%q' "$dst") && rm -f $(printf '%q' "$tmp")" >/dev/null 2>&1); then
+                die "failed to push $src into $name:$dst"
+            fi
+        fi
+    else
+        "$LXC" file push "$src" "$name$dst" >/dev/null 2>&1 || die "failed to push $src into $name:$dst"
+    fi
 }
 
 # pull_file NAME REMOTE LOCAL -> copy a file out of container NAME (quietly).
 pull_file() {
-    "$LXC" file pull "$1$2" "$3" >/dev/null 2>&1 || die "failed to pull $1$2"
+    local name=$1 src=$2 dst=$3 host ctid tmp
+    if is_pve; then
+        host=$(pve_host_of "$name")
+        ctid=$(pve_ctid_of "$name")
+        if [ "$host" = local ]; then
+            pct pull "$ctid" "$src" "$dst" >/dev/null 2>&1 || die "failed to pull $name:$src"
+        else
+            tmp="/tmp/.lxdkube-pull-${ctid}-$$"
+            if ! (ssh -o BatchMode=yes "root@$host" "pct pull $ctid $(printf '%q' "$src") $(printf '%q' "$tmp")" >/dev/null 2>&1 \
+                && scp -q "root@$host:$tmp" "$dst" >/dev/null 2>&1 \
+                && ssh -o BatchMode=yes "root@$host" "rm -f $(printf '%q' "$tmp")" >/dev/null 2>&1); then
+                die "failed to pull $name:$src"
+            fi
+        fi
+    else
+        "$LXC" file pull "$name$src" "$dst" >/dev/null 2>&1 || die "failed to pull $name$src"
+    fi
 }
 
 # push_node_tree NAME IP -> put node/ + lib/common.sh and the per-node environment in place.
@@ -95,9 +215,21 @@ SERVICE_CIDR=$SERVICE_CIDR
 DNS_DOMAIN=$DNS_DOMAIN
 IGNORE_PREFLIGHT_ERRORS=$IGNORE_PREFLIGHT_ERRORS
 MASTER_STOP_TIMEOUT=$MASTER_STOP_TIMEOUT
+ETCD_FSYNC_MAX_MS=$ETCD_FSYNC_MAX_MS
 EOF
     push_file "$name" "$STATE/node-$name.env" /etc/lxdkube/node.env
-    tar -C "$ROOT" -cf - node lib/common.sh | "$LXC" exec "$name" -- tar -C /opt/lxdkube -xf - --strip-components=1
+    if is_pve; then
+        local host ctid
+        host=$(pve_host_of "$name")
+        ctid=$(pve_ctid_of "$name")
+        if [ "$host" = local ]; then
+            tar -C "$ROOT" -cf - node lib/common.sh | pct exec "$ctid" -- tar -C /opt/lxdkube -xf - --strip-components=1
+        else
+            tar -C "$ROOT" -cf - node lib/common.sh | ssh -o BatchMode=yes "root@$host" "pct exec $ctid -- tar -C /opt/lxdkube -xf - --strip-components=1"
+        fi
+    else
+        tar -C "$ROOT" -cf - node lib/common.sh | "$LXC" exec "$name" -- tar -C /opt/lxdkube -xf - --strip-components=1
+    fi
 }
 
 # node_exec NAME SCRIPT ARGS... -> run a script shipped in node/ inside container NAME.
@@ -133,11 +265,58 @@ for_each_node_parallel() {
     return "$failed"
 }
 
-# require_incus -> fail unless the daemon answers.
+require_pve() {
+    local h
+    for h in $(pve_unique_hosts); do
+        host_run "$h" command -v pct >/dev/null 2>&1 || die "pct not found on PVE host '$h'"
+        host_run "$h" pvesm status >/dev/null 2>&1 || die "pvesm unreachable on PVE host '$h'"
+    done
+}
+
+# require_incus -> fail unless the container manager answers.
 require_incus() {
+    if is_pve; then
+        require_pve
+        return
+    fi
     command -v "$LXC" >/dev/null || die "$LXC CLI not found: run 'lxdkube incus-init' first (or install Incus)"
     "$LXC" storage list >/dev/null 2>&1 || die "$LXC daemon unreachable: run 'lxdkube incus-init' first"
 }
 
 # running NAME -> true if container NAME exists and is running.
-running() { [ "$("$LXC" list --format csv -c s "$1" 2>/dev/null)" = "RUNNING" ]; }
+running() {
+    if is_pve; then
+        [ "$(pve_pct "$1" status 2>/dev/null | awk '{print $2}')" = "running" ]
+    else
+        [ "$("$LXC" list --format csv -c s "$1" 2>/dev/null)" = "RUNNING" ]
+    fi
+}
+
+node_exists() {
+    if is_pve; then pve_pct "$1" config >/dev/null 2>&1; else "$LXC" info "$1" >/dev/null 2>&1; fi
+}
+
+node_start() {
+    if is_pve; then pve_pct "$1" start >/dev/null; else "$LXC" start "$1" >/dev/null; fi
+}
+
+node_stop() {
+    if is_pve; then pve_pct "$1" shutdown >/dev/null; else "$LXC" stop "$1" >/dev/null; fi
+}
+
+node_stop_force() {
+    if is_pve; then pve_pct "$1" stop >/dev/null; else "$LXC" stop --force "$1" >/dev/null; fi
+}
+
+node_restart() {
+    if is_pve; then pve_pct "$1" reboot >/dev/null; else "$LXC" restart "$1" >/dev/null; fi
+}
+
+node_delete() {
+    if is_pve; then
+        if running "$1"; then pve_pct "$1" stop >/dev/null; fi
+        pve_pct "$1" destroy --purge >/dev/null
+    else
+        "$LXC" delete --force "$1"
+    fi
+}

@@ -25,10 +25,14 @@ overlay_mount_works() {
 }
 
 # /proc/modules is the host's: a container cannot load anything, it can only use what is there.
+# Some kernels (e.g. PVE 7.0) compile br_netfilter built-in rather than as a module.
 loaded_on_host() {
     local m
     for m in "$@"; do
-        grep -qw "$m" /proc/modules || { echo "$m is not loaded on the host (host/k8s-modules.conf)"; return 1; }
+        if grep -qw "$m" /proc/modules || [ -d "/sys/module/$m" ]; then continue; fi
+        if [ "$m" = br_netfilter ] && [ -e /proc/sys/net/bridge/bridge-nf-call-iptables ]; then continue; fi
+        echo "$m is not loaded on the host (host/k8s-modules.conf)"
+        return 1
     done
 }
 
@@ -47,7 +51,11 @@ subgroup_can_be_created() {
 
 no_swap_for_kubelet() {
     [ "$(wc -l </proc/swaps)" -le 1 ] || { cat /proc/swaps; return 1; }
-    [ ! -e /sys/fs/cgroup/memory.swap.max ] || [ "$(cat /sys/fs/cgroup/memory.swap.max)" = 0 ]
+    if [ -e /sys/fs/cgroup/memory.swap.max ] && [ "$(cat /sys/fs/cgroup/memory.swap.max)" = 0 ]; then
+        return 0
+    fi
+    # PVE lxc-pve enforces swap:0 on the outer container cgroup and exposes SwapTotal: 0 kB via lxcfs.
+    [ "$(awk '/^SwapTotal:/{print $2}' /proc/meminfo)" = 0 ]
 }
 
 # systemd_seconds DURATION -> whole seconds of a duration as systemd writes it ("20s", "1min 30s").
@@ -244,7 +252,7 @@ EOF
 }
 
 preflight_report() {
-    local readable=no p99
+    local readable=no p99 max_fsync
     check_init
     printf '%s: %s, kernel %s, %s CPU, %s MiB RAM\n' "$NODE_NAME" "$(. /etc/os-release && echo "$PRETTY_NAME")" \
         "$(uname -r)" "$(nproc)" "$(mem_mib)"
@@ -290,7 +298,13 @@ preflight_report() {
     check ">= 1700 MiB RAM ($(mem_mib) MiB)" -- ge "$(mem_mib)" 1700
     check ">= 10 GiB free under /var/lib" -- ge "$(df_free_gib /var/lib)" 10
     p99=$(etcd_fsync_p99_ms)
-    check "etcd fsync on /var/lib/etcd: 99th percentile ${p99} ms (etcd logs 'slow fsync' above 10 ms)" -- awk -v v="$p99" 'BEGIN { exit !(v < 10) }'
+    max_fsync=${ETCD_FSYNC_MAX_MS:-10}
+    if [ "$max_fsync" -eq 0 ]; then
+        info "  etcd fsync on /var/lib/etcd: 99th percentile ${p99} ms (ETCD_FSYNC_MAX_MS=0, warn-only)"
+    else
+        check "etcd fsync on /var/lib/etcd: 99th percentile ${p99} ms (threshold ${max_fsync} ms; etcd logs 'slow fsync' above 10 ms)" \
+            -- awk -v v="$p99" -v m="$max_fsync" 'BEGIN { exit !(v < m) }'
+    fi
     check "/lib/modules exists (kube-proxy and calico-node bind-mount it; runc needs the source)" -- test -d /lib/modules
 
     info "Kubernetes packages"

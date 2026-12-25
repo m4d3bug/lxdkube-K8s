@@ -124,3 +124,5 @@ docs/
    only preflight override that can ever be needed, kube-vip, Calico, what persists where.
 4. [Failure and reboot validation](docs/04-failure-and-reboot-validation.md): what each stage
    does, the commands to run by hand, the measurements and what they do not prove.
+5. [Proxmox VE native LXC](docs/05-proxmox-ve.md): running the 3-master control plane directly
+   on PVE via `pct` (`cluster.pve.env`, `lxdkube pve-init`), without Incus or VMs.

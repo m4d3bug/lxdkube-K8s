@@ -2,6 +2,7 @@
 # lxdkube -- a 3-master HA Kubernetes control plane in Debian 13 LXC containers.
 #
 #   lxdkube incus-init             once per host: Incus, kernel modules, sysctls, bridge, storage pool
+#   lxdkube pve-init               once per PVE host: kernel modules, sysctls, template, bridge/pool check
 #   lxdkube create                 apply the node profile and launch the three masters
 #   lxdkube prepare                containerd 2.x + kubelet/kubeadm/kubectl in every master
 #   lxdkube preflight              host + node checks; bootstrap refuses to run otherwise
@@ -10,7 +11,7 @@
 #   lxdkube kubectl -- ARGS...     kubectl on the first running master
 #   lxdkube destroy                delete the masters and the profile; the host setup stays
 #
-# Order: incus-init -> create -> prepare -> preflight -> bootstrap -> validate
+# Order: (incus-init | pve-init) -> create -> prepare -> preflight -> bootstrap -> validate
 set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$ROOT/lib/common.sh"
@@ -20,7 +21,14 @@ stage=${1:-help}
 [ "$stage" = help ] || shift
 
 case "$stage" in
-    incus-init) require_root; exec "$ROOT/host/incus-init.sh" ;;
+    incus-init)
+        require_root
+        is_pve && die "LXC=pve is set; run 'lxdkube pve-init' instead (never install Incus on a PVE host)"
+        exec "$ROOT/host/incus-init.sh" ;;
+    pve-init)
+        require_root
+        is_pve || die "pve-init requires LXC=\"pve\" (e.g. LXDKUBE_ENV=./cluster.pve.env)"
+        exec "$ROOT/host/pve-init.sh" ;;
     create) require_root; exec "$ROOT/host/create-masters.sh" ;;
     prepare) require_root; exec "$ROOT/host/node-prepare.sh" ;;
     preflight) require_root; exec "$ROOT/host/preflight.sh" ;;
@@ -28,10 +36,13 @@ case "$stage" in
     validate) require_root; exec "$ROOT/validate/validate.sh" "$@" ;;
     kubectl)
         for name in "${NODE_NAMES[@]}"; do
-            if running "$name"; then exec "$LXC" exec "$name" -- kubectl --kubeconfig /etc/kubernetes/admin.conf "$@"; fi
+            if running "$name"; then
+                in_node "$name" -- kubectl --kubeconfig /etc/kubernetes/admin.conf "$@"
+                exit
+            fi
         done
         die "no master is running" ;;
     destroy) require_root; exec "$ROOT/host/destroy.sh" ;;
-    help) sed -n '2,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
+    help) sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
     *) die "unknown stage '$stage' (try: lxdkube help)" ;;
 esac

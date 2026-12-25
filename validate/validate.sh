@@ -242,17 +242,16 @@ vip_moved_from() { [ "$(vip_holders)" != "$1" ] && vip_ok; }
 
 stage_ha_vip() {
     ensure_namespace
-    local round label cmd holder after gap since t stop_s
-    for round in "graceful stop:stop" "forced stop:stop --force"; do
-        label=${round%%:*} cmd=${round#*:}
+    local round label fn holder after gap since t stop_s
+    for round in "graceful stop:node_stop" "forced stop:node_stop_force"; do
+        label=${round%%:*} fn=${round#*:}
         vip_has_one_owner
         [ "$(wc -w <<<"${HOLDER:-}")" -eq 1 ] || break
         holder=$HOLDER
         info "--- $label of the VIP holder $holder, probing the API through the VIP every 0.5 s"
         start_watch
         t=$EPOCHREALTIME
-        # shellcheck disable=SC2086  # cmd is "stop" or "stop --force"
-        "$LXC" $cmd "$holder" >/dev/null
+        "$fn" "$holder"
         stop_s=$(elapsed "$t")
         within "$VIP_LIMIT" vip_moved_from "$holder" || true
         after=$(vip_holders)
@@ -260,11 +259,11 @@ stage_ha_vip() {
         # exit trap.
         stop_watch >/dev/null
         gap=$(vip_gap "$WATCH_LOG")
-        if [ "$cmd" = stop ]; then
+        if [ "$fn" = node_stop ]; then
             # Beyond its stop timeout systemd has not stopped the master, only killed what would not
             # stop (the API server: docs/04).
-            check "systemd stopped the master within its stop timeout ($MASTER_STOP_TIMEOUT): incus stop returned after ${stop_s} s" \
-                -- under "$stop_s" "$((STOP_TIMEOUT_S + 15))" "incus stop took"
+            check "systemd stopped the master within its stop timeout ($MASTER_STOP_TIMEOUT): stop returned after ${stop_s} s" \
+                -- under "$stop_s" "$((STOP_TIMEOUT_S + 15))" "stop took"
         fi
         info "the VIP went from $holder to ${after:-nobody}; the API was unreachable for $gap s"
         check "another master takes the VIP over" -- test "${after:-}" != "$holder"
@@ -275,7 +274,7 @@ stage_ha_vip() {
 
         info "--- starting $holder again"
         since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-        "$LXC" start "$holder" >/dev/null
+        node_start "$holder"
         if t=$(wait_healthy "$holder" 300 "$since"); then
             check "$holder is a full member again ${t} s after the start" -- true
         else
@@ -297,15 +296,15 @@ stage_reboot() {
     start_watch
     for name in "${NODE_NAMES[@]}"; do
         holder=$(vip_holders)
-        info "--- incus restart $name (the VIP is on $holder)"
+        info "--- restart $name (the VIP is on $holder)"
         t0=$EPOCHREALTIME
         since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-        "$LXC" restart "$name" >/dev/null
+        node_restart "$name"
         restart_s=$(elapsed "$t0")
-        check "  systemd stopped it within its stop timeout ($MASTER_STOP_TIMEOUT): incus restart returned after ${restart_s} s" \
-            -- under "$restart_s" "$((STOP_TIMEOUT_S + 15))" "incus restart took"
+        check "  systemd stopped it within its stop timeout ($MASTER_STOP_TIMEOUT): restart returned after ${restart_s} s" \
+            -- under "$restart_s" "$((STOP_TIMEOUT_S + 15))" "restart took"
         if t=$(wait_healthy "$name" 300 "$since" "$t0"); then
-            check "$name is a full member again ${t} s after the restart began (incus restart itself returned after ${restart_s} s)" -- true
+            check "$name is a full member again ${t} s after the restart began (restart itself returned after ${restart_s} s)" -- true
         else
             check "$name is not healthy 300 s after the restart" -- false
         fi
@@ -325,19 +324,23 @@ stage_reboot() {
 # --- post-reboot -------------------------------------------------------------------------------------------
 
 modules_loaded() {
-    local m
+    local m builtin
+    builtin="/lib/modules/$(uname -r)/modules.builtin"
     for m in $HOST_MODULES; do
-        grep -qw "$m" /proc/modules || { echo "$m is not loaded"; return 1; }
+        grep -qw "$m" /proc/modules \
+            || grep -qE "/${m}\.ko" "$builtin" 2>/dev/null \
+            || { echo "$m is not loaded"; return 1; }
     done
 }
 
 stage_post_reboot() {
-    local name t since ready=0 want
+    local name t since ready=0 want sysctl_file="$ROOT/host/host-sysctl.conf"
+    ! is_pve || sysctl_file="$ROOT/host/pve-sysctl.conf"
     info "the host has been up for $(awk '{printf "%d", $1}' /proc/uptime) s"
     check "the kernel modules of host/k8s-modules.conf are loaded again (systemd-modules-load)" -- modules_loaded
-    want=$(awk -F ' = ' '$1 == "net.netfilter.nf_conntrack_max" {print $2}' "$ROOT/host/host-sysctl.conf")
+    want=$(awk -F ' = ' '$1 == "net.netfilter.nf_conntrack_max" {print $2}' "$sysctl_file")
     check "net.netfilter.nf_conntrack_max is $want again (systemd-sysctl runs after the modules)" -- test "$(sysctl -n net.netfilter.nf_conntrack_max 2>/dev/null)" = "$want"
-    check "fs.inotify.max_user_instances is 8192 again" -- test "$(sysctl -n fs.inotify.max_user_instances)" = 8192
+    check "fs.inotify.max_user_instances >= 8192 again" -- test "$(sysctl -n fs.inotify.max_user_instances)" -ge 8192
     # Every status kubectl can read is from before the reboot, so require this boot's kubelets.
     since=$(date -u -d "-$(cut -d. -f1 /proc/uptime) seconds" +%Y-%m-%dT%H:%M:%SZ)
     for name in "${NODE_NAMES[@]}"; do

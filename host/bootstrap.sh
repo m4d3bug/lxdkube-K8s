@@ -145,7 +145,7 @@ dns_ready() {
 }
 wait_for 300 "all three nodes Ready" all_ready
 wait_for 600 "Calico is ready on all three masters" cni_ready
-wait_for 600 "CoreDNS is available ($("$LXC" exec "$FIRST" -- "${KUBECTL[@]}" -n kube-system get deployment coredns -o 'jsonpath={.spec.replicas}' 2>/dev/null) of its replicas)" dns_ready
+wait_for 600 "CoreDNS is available ($(in_node "$FIRST" -- "${KUBECTL[@]}" -n kube-system get deployment coredns -o 'jsonpath={.spec.replicas}' 2>/dev/null) of its replicas)" dns_ready
 echo
 in_node "$FIRST" -- "${KUBECTL[@]}" get nodes -o wide
 ok "control plane is up. API endpoint https://$VIP:6443, kubeconfig $STATE/admin.conf"
