@@ -15,9 +15,9 @@ info "host checks"
 
 info "node checks"
 preflight_one() {
-    # The checks assume a node that kubeadm has not touched yet.
-    if running "$NAME" && in_node "$NAME" -- test -f /etc/kubernetes/admin.conf; then
-        echo "$NAME is already a control-plane node, skipping"
+    # The checks assume a node that k0s has not touched yet.
+    if running "$NAME" && in_node "$NAME" -- test -f /var/lib/k0s/kubelet.conf; then
+        echo "$NAME is already a k0s controller, skipping"
         return 0
     fi
     sync_kernel_config "$NAME"
@@ -27,4 +27,4 @@ preflight_one() {
 for_each_node_parallel preflight preflight_one || failed=1
 for name in "${NODE_NAMES[@]}"; do sed 's/^/  /' "$STATE/preflight-$name.log"; done
 [ "${failed:-0}" -eq 0 ] || die "preflight failed, full logs in $STATE/preflight-*.log"
-ok "preflight passed on the host and on ${#NODE_NAMES[@]} masters"
+ok "preflight passed on the host and on ${#NODE_NAMES[@]} controllers"

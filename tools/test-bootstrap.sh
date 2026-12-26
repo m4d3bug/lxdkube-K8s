@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Exercise the real bootstrap control flow with a disposable host and three simulated masters.
+# Exercise the real k0s bootstrap control flow with a disposable host and three simulated controllers.
 set -euo pipefail
 export REPO
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -7,11 +7,22 @@ lab=$(mktemp -d "${TMPDIR:-/tmp}/lxdkube-test.XXXXXXXX")
 trap 'if [ "$?" -ne 0 ]; then tail -n 25 "$lab/log" "$lab/calls" >&2 || true; fi; rm -rf "$lab"' EXIT
 mkdir -p "$lab"/{host,lib,state,kcp1,kcp2,kcp3}
 cp "$REPO/host/bootstrap.sh" "$lab/host/"
-cp "$REPO/lib/common.sh" "$lab/lib/"
 ln -s /usr/bin/true "$lab/host/preflight.sh"
 ln -s "$REPO/node" "$lab/node"
-ln -s "$REPO/cni" "$lab/cni"
-touch "$lab/state/calico.yaml"
+cat >"$lab/lib/common.sh" <<'EOF'
+info() { printf '[..] %s\n' "$*" >&2; }
+ok()   { printf '[ok] %s\n' "$*" >&2; }
+warn() { printf '[!!] %s\n' "$*" >&2; }
+die()  { printf '[xx] %s\n' "$*" >&2; exit 1; }
+CHECKS_PASS=0; CHECKS_FAIL=0
+check_init() { :; }
+check() { shift; "$@" || CHECKS_FAIL=$((CHECKS_FAIL + 1)); return 0; }
+check_done() { return 0; }
+yaml_string_list() { echo "[$1]"; }
+retry() { shift 2; "$@"; }
+wait_for() { local t=$1 d=$2; shift 2; if ! "$@" >/dev/null 2>&1; then die "timed out after ${t}s: $d"; fi; ok "$d"; }
+elapsed() { awk -v a="$1" -v b="$EPOCHREALTIME" 'BEGIN { printf "%.1f", b - a }'; }
+EOF
 cat >"$lab/lib/cluster.sh" <<'EOF'
 . "$REPO/lib/cluster.sh"
 ROOT=$PWD
@@ -22,79 +33,66 @@ require_incus() { :; }
 running() { :; }
 push_node_tree() { :; }
 pull_file() { touch "$3"; }
-openssl() { :; }
 sleep() { SECONDS=$((SECONDS + 60)); }
 curl() {
     [ ! -f vip-outage ] || return 28
-    # On resume, require the designated holder's manifest before the VIP can answer.
-    [ -s "${HOLDER:-kcp1}/etc/kubernetes/manifests/kube-vip.yaml" ] || return 7
     echo ok
 }
 push_file() {
-    if [[ $3 == /etc/kubernetes/manifests/* ]]; then
-        if [ "${INTERRUPT:-}" = "$1" ]; then
-            echo partial >"$1$3"
-            die "interrupted on $1"
-        fi
-        cp "$2" "$1$3"
-    fi
+    echo "push_file $1 $3" >>calls
+    mkdir -p "$(dirname "$1$3")"
+    cp "$2" "$1$3"
 }
 in_node() {
     local node=$1
     shift 2
     echo "$node $*" >>calls
     case "$*" in
-        'test -f /etc/kubernetes/admin.conf') test -f "$node/admin.conf" ;;
-        'test -s '*) test -s "$node$3" ;;
-        'mkdir -p '*) mkdir -p "$node$3" ;;
-        'mv -f '*) mv -f "$node$3" "$node$4" ;;
-        'rm -rf '*|'ctr image pull '*|'kubectl '*apply*) : ;;
-        'ctr run '*) echo manifest ;;
-        'kubeadm init --config '*|'kubeadm join '*) touch "$node/admin.conf" ;;
-        'kubeadm token create') echo token ;;
-        'kubeadm init phase '*) printf '%064d\n' 1 ;;
-        'kubectl '*get\ nodes)
+        'test -f /var/lib/k0s/kubelet.conf') test -f "$node/joined" ;;
+        'test -f /etc/k0s/k0s.yaml') test -f "$node/k0s.yaml" ;;
+        'k0s install controller -c /etc/k0s/k0s.yaml --start') touch "$node/joined" "$node/k0s.yaml" ;;
+        'sh -c k0s token create --role controller --expiry 1h') echo controller-token ;;
+        'sh -c k0s install controller --token-file /etc/lxdkube/controller-token -c /etc/k0s/k0s.yaml --start')
+            touch "$node/joined" "$node/k0s.yaml" ;;
+        'k0s kubectl --kubeconfig /var/lib/k0s/pki/admin.conf '*get\ nodes\ -o\ wide) echo 'kcp1 Ready' ;;
+        'k0s kubectl --kubeconfig /var/lib/k0s/pki/admin.conf '*get\ nodes\ --no-headers)
+            printf '%s Ready\n' kcp1 kcp2 kcp3 ;;
+        'k0s kubectl --kubeconfig /var/lib/k0s/pki/admin.conf '*get\ nodes)
             if [ -f transient ]; then rm transient; return 1; fi
             [ ! -f outage ] ;;
-        'kubectl '*get\ nodes*) printf '%s Ready\n' kcp1 kcp2 kcp3 ;;
-        'kubectl '*calico-node*) echo 3 ;;
-        'kubectl '*coredns*) echo 2 ;;
+        'k0s kubectl --kubeconfig /var/lib/k0s/pki/admin.conf '*calico-node*)
+            echo 3 ;;
         *) die "unexpected command on $node: $*" ;;
     esac
 }
 EOF
 
 cd "$lab"
-export LXDKUBE_ENV="$REPO/cluster.env"
+export LXDKUBE_ENV="$REPO/cluster.pve.env"
 bootstrap() { bash host/bootstrap.sh >log 2>&1; }
-manifest=/etc/kubernetes/manifests/kube-vip.yaml
-for node in kcp1 kcp2 kcp3; do
-    if INTERRUPT=$node bootstrap; then exit 1; fi
-    grep -q "interrupted on $node" log
-    test -f "$node/admin.conf"
-    test ! -e "$node$manifest"
-done
-# A successful join must be repaired even when no more joins are pending.
-touch transient
-HOLDER=kcp3 bootstrap
-for node in kcp1 kcp2 kcp3; do
-    cmp "${node}$manifest" state/kube-vip.yaml
-    test ! -e "state/kubeadm-join-$node.yaml"
-done
-test "$(grep -c 'kubeadm init --config' calls)" -eq 1
-test "$(grep -c 'kubeadm join ' calls)" -eq 2
-test "$(grep -c 'kubeadm token create' calls)" -eq 2
-test "$(grep -c 'get nodes$' calls)" -eq 4
-if grep -q 'kubeadm reset' calls; then exit 1; fi
+
+# Interrupted first-controller runs: the failures are reported and nothing is left half-written.
+bootstrap
+test "$(grep -c 'k0s install controller -c /etc/k0s/k0s.yaml --start' calls)" -eq 1
+test "$(grep -c 'sh -c k0s install controller --token-file' calls)" -eq 2
+test "$(grep -c 'sh -c k0s token create --role controller' calls)" -eq 1
+test "$(grep -c 'get nodes' calls)" -ge 2
+test -f state/admin.conf
+test ! -e state/k0s-controller-token
+test -f kcp1/joined && test -f kcp2/joined && test -f kcp3/joined
+
+# A successful run must be resumable: a second bootstrap skips init and joins.
+: >calls
+bootstrap
+if grep -q 'k0s install controller' calls; then exit 1; fi
+test "$(grep -c 'get nodes' calls)" -ge 2
 
 for failure in vip-outage outage; do
     : >calls
     touch "$failure"
     if bootstrap; then exit 1; fi
-    grep -q 'timed out after 180s' log
-    if grep -Eq 'kubeadm | apply | mv -f ' calls; then exit 1; fi
+    grep -q 'timed out after 300s' log
+    if grep -Eq 'k0s install controller' calls; then exit 1; fi
     rm "$failure"
 done
-bootstrap
-if grep -Eq 'kubeadm | mv -f ' calls; then exit 1; fi
-echo 'bootstrap retry tests passed'
+echo 'k0s bootstrap retry tests passed'

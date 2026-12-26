@@ -10,12 +10,22 @@ ENV_FILE=${LXDKUBE_ENV:-$ROOT/cluster.env}
 
 : "${BRIDGE:?}" "${BRIDGE_CIDR:?}" "${BRIDGE_DHCP_RANGE:?}" "${STORAGE_POOL:?}" "${STORAGE_DRIVER:?}"
 : "${STORAGE_SOURCE=}" "${STORAGE_SIZE:?}" "${IMAGE:?}" "${VIP:?}" "${NODE_INTERFACE:?}" "${MASTER_CPU:?}" "${MASTER_MEMORY:?}"
-: "${K8S_VERSION:?}" "${CONTAINERD_VERSION:?}" "${KUBE_VIP_VERSION:?}" "${CALICO_VERSION:?}"
-: "${CALICO_MANIFEST_SHA256:?}" "${NETCHECK_IMAGE:?}" "${POD_CIDR:?}" "${SERVICE_CIDR:?}" "${DNS_DOMAIN:?}" "${IGNORE_PREFLIGHT_ERRORS=}"
+: "${POD_CIDR:?}" "${SERVICE_CIDR:?}" "${DNS_DOMAIN:?}" "${IGNORE_PREFLIGHT_ERRORS=}"
+: "${NETCHECK_IMAGE:?}"
 : "${MASTER_STOP_TIMEOUT:?}"
 [[ $MASTER_STOP_TIMEOUT =~ ^[0-9]+(ms|s|min|h)?$ ]] || die "MASTER_STOP_TIMEOUT must be a systemd duration such as 20s, got '$MASTER_STOP_TIMEOUT'"
-CALICO_MANIFEST_URL=${CALICO_MANIFEST_URL:-https://raw.githubusercontent.com/projectcalico/calico/$CALICO_VERSION/manifests/calico.yaml}
-CALICO_IMAGE_PREFIX=${CALICO_IMAGE_PREFIX:-quay.io/calico}
+
+# k0s distribution. The kubeadm pins (K8S_VERSION, CONTAINERD_VERSION, KUBE_VIP_VERSION,
+# CALICO_VERSION, CALICO_MANIFEST_SHA256) apply to the kubeadm backend on the main branch only.
+: "${K0S_VERSION:?}" "${K0S_SHA256:?}"
+[[ $K0S_SHA256 =~ ^[0-9a-f]{64}$ ]] || die "K0S_SHA256 must be a 64-char SHA-256, got '$K0S_SHA256'"
+: "${K0S_VRRP_PASS:=lxdkube}" "${K0S_VRRP_ID:=51}"
+[[ $K0S_VRRP_PASS =~ ^[0-9A-Za-z]{1,8}$ ]] || die "K0S_VRRP_PASS must be 1-8 alphanumerics (keepalived auth_pass), got '$K0S_VRRP_PASS'"
+[[ $K0S_VRRP_ID =~ ^[0-9]+$ ]] && [ "$K0S_VRRP_ID" -ge 1 ] && [ "$K0S_VRRP_ID" -le 255 ] \
+    || die "K0S_VRRP_ID must be 1-255, got '$K0S_VRRP_ID'"
+# k0s API surfaces: the data plane (6443), the controller join API (9443), konnectivity
+# agents (8132, plus its admin port 8133) and the keepalived userspace proxy (6444).
+K0S_API_PORT=${K0S_API_PORT:-6443}
 
 LXC=${LXC:-incus}
 ETCD_FSYNC_MAX_MS=${ETCD_FSYNC_MAX_MS:-10}
@@ -209,8 +219,8 @@ push_node_tree() {
 NODE_NAME=$name
 NODE_IP=$ip
 VIP=$VIP
-K8S_VERSION=$K8S_VERSION
-CONTAINERD_VERSION=$CONTAINERD_VERSION
+K0S_VERSION=$K0S_VERSION
+K0S_SHA256=$K0S_SHA256
 POD_CIDR=$POD_CIDR
 SERVICE_CIDR=$SERVICE_CIDR
 DNS_DOMAIN=$DNS_DOMAIN

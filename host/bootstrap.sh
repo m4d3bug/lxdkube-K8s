@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# lxdkube bootstrap -- declarative bring-up of the control plane:
-#   kubeadm init (first master) -> kube-vip -> kubeadm join (other two) -> kube-vip -> CNI
+# lxdkube bootstrap -- bring up the k0s control plane:
+#   push node/ -> install k0s -> first controller (k0s init) -> VIP -> join controllers -> CNI ready
 # Every step is skipped when its output already exists, so an interrupted run can be resumed.
 # The preflight runs first, every time.
 set -euo pipefail
@@ -11,142 +11,115 @@ require_root
 require_incus
 mkdir -p "$STATE"
 chmod 0700 "$STATE"
-# Nothing below starts on a host or in a master that fails a check. The preflight is idempotent
-# and skips masters that kubeadm already initialised.
+# Nothing below starts on a host or in a controller that fails a check.
 "$ROOT/host/preflight.sh" >&2
 
-IGNORE=$(yaml_string_list "$IGNORE_PREFLIGHT_ERRORS")
-KUBECTL=(kubectl --kubeconfig /etc/kubernetes/admin.conf)
+KC=(k0s kubectl --kubeconfig /var/lib/k0s/pki/admin.conf)
 
-# render TEMPLATE OUT [PLACEHOLDER VALUE]... -> sed every @@PLACEHOLDER@@; TEMPLATE is relative to the repo root.
-render() {
-    local tmpl=$1 out=$2 expr=()
-    shift 2
-    while [ $# -gt 0 ]; do expr+=(-e "s|@@$1@@|$2|g"); shift 2; done
-    sed "${expr[@]}" "$ROOT/$tmpl" >"$out"
+# cluster_up -> the API answers through the VIP and can list nodes.
+cluster_up() {
+    [ "$(curl -sk --max-time 2 "https://$VIP:$K0S_API_PORT/readyz")" = ok ] &&
+        in_node "$FIRST" -- "${KC[@]}" --request-timeout=5s get nodes
+}
+all_ready() {
+    [ "$(in_node "$FIRST" -- "${KC[@]}" get nodes --no-headers 2>/dev/null | awk '$2=="Ready"' | wc -l)" -eq "${#NODE_NAMES[@]}" ]
+}
+controller_joined() { in_node "$1" -- test -f /var/lib/k0s/kubelet.conf; }
+
+# render_k0s_yaml NAME IP -> per-controller k0s.yaml: every controller gets the same
+# cluster-wide spec; only api.address and storage.etcd.peerAddress carry the node IP.
+render_k0s_yaml() {
+    local name=$1 ip=$2
+    cat >"$STATE/k0s-$name.yaml" <<EOF
+apiVersion: k0s.k0sproject.io/v1beta1
+kind: ClusterConfig
+metadata:
+  name: lxdkube
+spec:
+  api:
+    address: $ip
+    externalAddress: $VIP
+    k0sApiPort: $K0S_API_PORT
+    port: 6443
+    sans:
+      - $ip
+      - $VIP
+  konnectivity:
+    externalAddress: $VIP
+  network:
+    provider: calico
+    podCIDR: $POD_CIDR
+    serviceCIDR: $SERVICE_CIDR
+    clusterDomain: $DNS_DOMAIN
+    calico:
+      mode: vxlan
+      ipAutodetectionMethod: interface=$NODE_INTERFACE
+    controlPlaneLoadBalancing:
+      enabled: true
+      type: Keepalived
+      keepalived:
+        vrrpInstances:
+          - virtualIPs: ["$VIP/32"]
+            authPass: $K0S_VRRP_PASS
+            interface: $NODE_INTERFACE
+            virtualRouterID: $K0S_VRRP_ID
+  storage:
+    type: etcd
+    etcd:
+      peerAddress: $ip
+  telemetry:
+    enabled: false
+EOF
 }
 
-initialized() { in_node "$1" -- test -f /etc/kubernetes/admin.conf; }
-vip_ready() {
-    [ "$(curl -sk --max-time 2 "https://$VIP:6443/readyz")" = ok ] &&
-        in_node "$FIRST" -- "${KUBECTL[@]}" --request-timeout=5s get nodes
-}
-all_ready() { [ "$(in_node "$FIRST" -- "${KUBECTL[@]}" get nodes --no-headers | awk '$2=="Ready"' | wc -l)" -eq 3 ]; }
-
-ensure_kube_vip() {
-    local dir=/etc/kubernetes/manifests
-    if in_node "$1" -- test -s "$dir/kube-vip.yaml"; then return 0; fi
-    # Kubelet ignores dotfiles. Publish only after the entire manifest has arrived.
-    in_node "$1" -- mkdir -p "$dir"
-    push_file "$1" "$STATE/kube-vip.yaml" "$dir/.kube-vip.tmp"
-    in_node "$1" -- mv -f "$dir/.kube-vip.tmp" "$dir/kube-vip.yaml"
-}
-
-for i in "${!NODE_NAMES[@]}"; do
-    running "${NODE_NAMES[i]}" || die "${NODE_NAMES[i]} is not running"
-    push_node_tree "${NODE_NAMES[i]}" "${NODE_IPS[i]}"
-    # The kubelet that kubeadm starts runs whatever CNI config it finds first. Only a preflight
-    # interrupted before its own cleanup can have left this one behind.
-    in_node "${NODE_NAMES[i]}" -- rm -rf /etc/cni/net.d/99-lxdkube-preflight.conflist /var/lib/cni/networks/lxdkube-preflight
-done
-
-# 1. A failed API request during failover says nothing about local kubeadm state.
-if initialized "$FIRST"; then
-    info "$FIRST has admin.conf, skipping kubeadm init"
+# The first controller owns the cluster: it must not carry a join token.
+if controller_joined "$FIRST" && in_node "$FIRST" -- test -f /etc/k0s/k0s.yaml; then
+    info "$FIRST already runs the first controller, skipping k0s init"
 else
-    render node/kubeadm-init.yaml.tmpl "$STATE/kubeadm-init.yaml" \
-        NODE_IP "${NODE_IPS[0]}" NODE_NAME "$FIRST" IGNORE_PREFLIGHT_ERRORS "$IGNORE" VIP "$VIP" \
-        POD_CIDR "$POD_CIDR" SERVICE_CIDR "$SERVICE_CIDR" DNS_DOMAIN "$DNS_DOMAIN" K8S_VERSION "$K8S_VERSION"
-    push_file "$FIRST" "$STATE/kubeadm-init.yaml" /etc/lxdkube/kubeadm-init.yaml
-    info "kubeadm init on $FIRST (log: $STATE/kubeadm-init.log)"
-    in_node "$FIRST" -- kubeadm init --config /etc/lxdkube/kubeadm-init.yaml --upload-certs >"$STATE/kubeadm-init.log" 2>&1 \
-        || { tail -n 25 "$STATE/kubeadm-init.log" >&2; die "kubeadm init failed on $FIRST"; }
-    ok "kubeadm init done on $FIRST"
+    for i in "${!NODE_NAMES[@]}"; do
+        name=${NODE_NAMES[i]} ip=${NODE_IPS[i]}
+        render_k0s_yaml "$name" "$ip"
+        push_file "$name" "$STATE/k0s-$name.yaml" /etc/k0s/k0s.yaml
+    done
+    info "starting the first controller on $FIRST (log: $STATE/k0s-$FIRST.log)"
+    in_node "$FIRST" -- k0s install controller -c /etc/k0s/k0s.yaml --start \
+        >"$STATE/k0s-$FIRST.log" 2>&1 \
+        || { tail -n 25 "$STATE/k0s-$FIRST.log" >&2; die "k0s controller failed on $FIRST"; }
 fi
-pull_file "$FIRST" /etc/kubernetes/pki/ca.crt "$STATE/ca.crt"
-pull_file "$FIRST" /etc/kubernetes/admin.conf "$STATE/admin.conf"
-chmod 0600 "$STATE/admin.conf"
-CA_CERT_HASH=sha256:$(openssl x509 -pubkey -in "$STATE/ca.crt" | openssl rsa -pubin -outform der 2>/dev/null \
-    | openssl dgst -sha256 -hex | awk '{print $NF}')
+wait_for 300 "the API serves /readyz through the VIP and $FIRST can list nodes" cluster_up
 
-# 2. kube-vip static pod, generated by the pinned kube-vip image itself.
-if [ ! -s "$STATE/kube-vip.yaml" ]; then
-    image="ghcr.io/kube-vip/kube-vip:$KUBE_VIP_VERSION"
-    info "generating the kube-vip manifest with $image"
-    retry 5 5 in_node "$FIRST" -- ctr image pull "$image" >/dev/null 2>&1
-    in_node "$FIRST" -- ctr run --rm --net-host "$image" kube-vip-manifest /kube-vip manifest pod \
-        --interface "$NODE_INTERFACE" --address "$VIP" --controlplane --arp --leaderElection >"$STATE/kube-vip.yaml.tmp"
-    [ -s "$STATE/kube-vip.yaml.tmp" ] || die "kube-vip generated an empty manifest"
-    mv "$STATE/kube-vip.yaml.tmp" "$STATE/kube-vip.yaml"
-fi
-# A previous run may have stopped between init or join and the manifest installation.
-# Restore all existing members before waiting for the VIP that they provide.
-ensure_kube_vip "$FIRST"
+pull_file "$FIRST" /var/lib/k0s/pki/admin.conf "$STATE/admin.conf"
+chmod 0600 "$STATE/admin.conf"
+
+# 2. Remaining controllers. Join tokens live 1 h by default: a resumed run mints fresh ones.
 pending=()
 for i in 1 2; do
-    if initialized "${NODE_NAMES[i]}"; then
-        ensure_kube_vip "${NODE_NAMES[i]}"
-    else
-        pending+=("$i")
-    fi
+    controller_joined "${NODE_NAMES[i]}" || pending+=("$i")
 done
-wait_for 180 "VIP $VIP serves /readyz and $FIRST can list nodes with admin.conf" vip_ready
-
-# 3. Remaining control-plane nodes. The join credentials are minted here: a bootstrap
-#    token lives 24 h and the uploaded certificates 2 h, so a resumed run needs fresh ones.
 if [ ${#pending[@]} -gt 0 ]; then
-    TOKEN=$(in_node "$FIRST" -- kubeadm token create)
-    CERTIFICATE_KEY=$(in_node "$FIRST" -- kubeadm init phase upload-certs --upload-certs | grep -Eo '[0-9a-f]{64}' | head -n 1)
-    [ -n "$CERTIFICATE_KEY" ] || die "could not read the certificate key printed by upload-certs"
+    in_node "$FIRST" -- sh -c 'k0s token create --role controller --expiry 1h' \
+        >"$STATE/k0s-controller-token" 2>/dev/null
+    [ -s "$STATE/k0s-controller-token" ] || die "could not mint a controller join token on $FIRST"
     for i in "${pending[@]}"; do
         name=${NODE_NAMES[i]}
-        render node/kubeadm-join.yaml.tmpl "$STATE/kubeadm-join-$name.yaml" \
-            NODE_IP "${NODE_IPS[i]}" NODE_NAME "$name" IGNORE_PREFLIGHT_ERRORS "$IGNORE" VIP "$VIP" \
-            TOKEN "$TOKEN" CA_CERT_HASH "$CA_CERT_HASH" CERTIFICATE_KEY "$CERTIFICATE_KEY"
-        push_file "$name" "$STATE/kubeadm-join-$name.yaml" /etc/lxdkube/kubeadm-join.yaml
-        info "kubeadm join $name through $VIP (log: $STATE/kubeadm-join-$name.log)"
-        in_node "$name" -- kubeadm join --config /etc/lxdkube/kubeadm-join.yaml >"$STATE/kubeadm-join-$name.log" 2>&1 \
-            || { tail -n 25 "$STATE/kubeadm-join-$name.log" >&2; die "kubeadm join failed on $name"; }
-        ensure_kube_vip "$name"
-        ok "$name joined as a control-plane node"
+        push_file "$name" "$STATE/k0s-controller-token" /etc/lxdkube/controller-token
+        info "joining $name as controller (log: $STATE/k0s-$name.log)"
+        in_node "$name" -- sh -c 'k0s install controller --token-file /etc/lxdkube/controller-token -c /etc/k0s/k0s.yaml --start' \
+            >"$STATE/k0s-$name.log" 2>&1 \
+            || { tail -n 25 "$STATE/k0s-$name.log" >&2; die "k0s controller join failed on $name"; }
+        ok "$name joined as a controller"
     done
 fi
-# An interrupted run can leave credentials behind even when no further join is needed.
-rm -f "$STATE"/kubeadm-join-*.yaml
+rm -f "$STATE/k0s-controller-token"
 
-# 4. CNI: checksum-verified upstream Calico plus the overlay in cni/calico/.
-if [ ! -f "$STATE/calico.yaml" ]; then
-    info "downloading $CALICO_MANIFEST_URL"
-    curl -fsSL --retry 5 -o "$STATE/calico.yaml.download" "$CALICO_MANIFEST_URL"
-    echo "$CALICO_MANIFEST_SHA256  $STATE/calico.yaml.download" | sha256sum -c - >/dev/null \
-        || die "checksum mismatch for calico.yaml ($CALICO_VERSION)"
-    mv "$STATE/calico.yaml.download" "$STATE/calico.yaml"
-fi
-render cni/calico/kustomization.yaml.tmpl "$STATE/kustomization.yaml" POD_CIDR "$POD_CIDR"
-in_node "$FIRST" -- mkdir -p /etc/lxdkube/cni
-sed "s|quay.io/calico/|$CALICO_IMAGE_PREFIX/|g" "$STATE/calico.yaml" >"$STATE/calico-node.yaml"
-push_file "$FIRST" "$STATE/calico-node.yaml" /etc/lxdkube/cni/calico.yaml
-push_file "$FIRST" "$STATE/kustomization.yaml" /etc/lxdkube/cni/kustomization.yaml
-info "installing Calico $CALICO_VERSION"
-in_node "$FIRST" -- "${KUBECTL[@]}" apply -k /etc/lxdkube/cni/ >"$STATE/cni.log" 2>&1 \
-    || { tail -n 25 "$STATE/cni.log" >&2; die "kubectl apply -k failed"; }
-
-# A node reports Ready as soon as a CNI configuration exists, which is before the CNI itself
-# runs. The cluster is up when Calico is ready on every master and CoreDNS, the first pods that
-# need the network, is available.
+# The cluster is up when Calico is ready on every controller and CoreDNS answers.
 cni_ready() {
-    [ "$(in_node "$FIRST" -- "${KUBECTL[@]}" -n kube-system get daemonset calico-node -o 'jsonpath={.status.numberReady}' 2>/dev/null)" = "${#NODE_NAMES[@]}" ]
+    [ "$(in_node "$FIRST" -- "${KC[@]}" -n kube-system get daemonset calico-node -o 'jsonpath={.status.numberReady}' 2>/dev/null)" = "${#NODE_NAMES[@]}" ]
 }
-dns_ready() {
-    local ready spec
-    ready=$(in_node "$FIRST" -- "${KUBECTL[@]}" -n kube-system get deployment coredns -o 'jsonpath={.status.readyReplicas}' 2>/dev/null)
-    spec=$(in_node "$FIRST" -- "${KUBECTL[@]}" -n kube-system get deployment coredns -o 'jsonpath={.spec.replicas}' 2>/dev/null)
-    [ -n "$ready" ] && [ "$ready" = "$spec" ]
-}
-wait_for 300 "all three nodes Ready" all_ready
-wait_for 600 "Calico is ready on all three masters" cni_ready
-wait_for 600 "CoreDNS is available ($(in_node "$FIRST" -- "${KUBECTL[@]}" -n kube-system get deployment coredns -o 'jsonpath={.spec.replicas}' 2>/dev/null) of its replicas)" dns_ready
+wait_for 300 "all ${#NODE_NAMES[@]} nodes Ready" all_ready
+wait_for 600 "Calico is ready on all controllers" cni_ready
+
 echo
-in_node "$FIRST" -- "${KUBECTL[@]}" get nodes -o wide
-ok "control plane is up. API endpoint https://$VIP:6443, kubeconfig $STATE/admin.conf"
+in_node "$FIRST" -- "${KC[@]}" get nodes -o wide
+ok "k0s control plane is up. API endpoint https://$VIP:6443, kubeconfig $STATE/admin.conf"
 ok "next: lxdkube validate"

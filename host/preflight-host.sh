@@ -36,8 +36,8 @@ no_missing_modules() {
 }
 
 kernel_config_usable() {
-    # kubeadm's SystemVerification reads /boot/config-$(uname -r). The profile exposes
-    # the host's /boot read-only, so the file only has to exist on the host.
+    # k0s sysinfo and the runtime probe the kernel through /proc and /sys; the kernel config is
+    # synced into each CT rootfs (sync_kernel_config) for kubelet tooling that reads it there.
     if [ -r "/boot/config-$(uname -r)" ]; then return 0; fi
     case ",${IGNORE_PREFLIGHT_ERRORS}," in
         *,SystemVerification,*) warn "no kernel config in /boot: relying on IGNORE_PREFLIGHT_ERRORS"; return 0 ;;
@@ -66,7 +66,7 @@ address_plan_is_sane() {
 
 ge() { [ "$1" -ge "$2" ] || { echo "got $1, need >= $2"; return 1; }; }
 
-# kubeadm issues certificates with the host clock, so the clock has to be right to the minute.
+# certificates are issued with the host clock, so the clock has to be right to the minute.
 # The reference is the Date header of an HTTPS answer: it does not matter how the host keeps
 # time (timesyncd, chrony, the hypervisor), and timedatectl's NTPSynchronized flag flaps on a
 # network where NTP replies get lost.
@@ -89,7 +89,7 @@ host_capacity() {
     cpus=$(getconf _NPROCESSORS_ONLN)
     mem_mib=$(( $(awk '/MemTotal/{print $2}' /proc/meminfo) / 1024 ))
     need_cpus=$((3 * MASTER_CPU))
-    need_mib=$((3 * 2048 + 1024)) # kubeadm minimum per control plane, plus the host
+    need_mib=$((3 * 2048 + 1024)) # k0s controller minimum, plus the host
     ge "$cpus" "$need_cpus" || return 1
     ge "$mem_mib" "$need_mib" || { echo "MiB RAM: got $mem_mib, need >= $need_mib"; return 1; }
 }
@@ -167,7 +167,7 @@ if is_pve; then
         info "PVE host: $h"
         check "[$h] Debian 13 host" -- pve_host_os_is_deb13 "$h"
         check "[$h] cgroup v2 (unified hierarchy)" -- test "$(host_run "$h" stat -fc %T /sys/fs/cgroup)" = cgroup2fs
-        check "[$h] kernel config for kubeadm SystemVerification" -- pve_kernel_config_usable "$h"
+        check "[$h] kernel config readable" -- pve_kernel_config_usable "$h"
         check "[$h] kernel modules exist ($(wc -w <<<"$HOST_MODULES") names from host/k8s-modules.conf)" -- pve_no_missing_modules "$h"
         check "[$h] modules persist at boot (/etc/modules-load.d/90-lxdkube.conf matches)" \
             -- pve_installed_copy_matches "$h" "$ROOT/host/k8s-modules.conf" /etc/modules-load.d/90-lxdkube.conf
@@ -180,15 +180,15 @@ if is_pve; then
         check "[$h] pct and pvesm reachable" -- host_run "$h" sh -c 'command -v pct >/dev/null && pvesm status >/dev/null'
         check "[$h] bridge $BRIDGE exists in subnet $BRIDGE_CIDR" -- pve_bridge_in_subnet "$h"
         check "[$h] storage pool $STORAGE_POOL active with >= 30 GiB free" -- pve_pool_free_ge "$h" 30
-        check "[$h] capacity sufficient for assigned masters" -- pve_host_capacity "$h"
+        check "[$h] capacity sufficient for assigned controllers" -- pve_host_capacity "$h"
     done
     check "host clock is within 60 s of https://deb.debian.org/" -- clock_is_right
-    check "VIP and master IPs avoid the DHCP range and the bridge" -- address_plan_is_sane
+    check "VIP and controller IPs avoid the DHCP range and the bridge" -- address_plan_is_sane
     check "VIP $VIP is free" -- vip_is_free
 else
     check "Debian 13 host" -- test "${ID:-}${VERSION_ID:-}" = debian13
     check "cgroup v2 (unified hierarchy)" -- test "$(stat -fc %T /sys/fs/cgroup)" = cgroup2fs
-    check "kernel config for kubeadm SystemVerification" -- kernel_config_usable
+    check "kernel config readable" -- kernel_config_usable
     check "kernel modules exist on host ($(wc -w <<<"$HOST_MODULES") names from host/k8s-modules.conf)" -- no_missing_modules
     check "they are loaded at every boot (/etc/modules-load.d/90-lxdkube.conf matches)" -- installed_copy_matches "$ROOT/host/k8s-modules.conf" /etc/modules-load.d/90-lxdkube.conf
     check "host sysctls persist across reboots (/etc/sysctl.d/90-lxdkube.conf matches)" -- installed_copy_matches "$ROOT/host/host-sysctl.conf" /etc/sysctl.d/90-lxdkube.conf
@@ -199,11 +199,11 @@ else
     check "net.netfilter.nf_conntrack_max >= 131072 ($(sysctl -n net.netfilter.nf_conntrack_max 2>/dev/null || echo unset))" \
         -- ge "$(sysctl -n net.netfilter.nf_conntrack_max 2>/dev/null || echo 0)" 131072
     info "  time synchronisation service: $(timedatectl show -p NTP --value 2>/dev/null || echo unknown) (NTP), timedatectl says synchronized: $(timedatectl show -p NTPSynchronized --value 2>/dev/null || echo unknown)"
-    check "host clock is within 60 s of https://deb.debian.org/ (kubeadm issues certificates with it)" -- clock_is_right
+    check "host clock is within 60 s of https://deb.debian.org/ (certificates are issued with it)" -- clock_is_right
     check "container manager daemon reachable" -- "$LXC" storage list
     check "bridge $BRIDGE exists" -- "$LXC" network show "$BRIDGE"
     check "  address is $BRIDGE_CIDR" -- test "$("$LXC" network get "$BRIDGE" ipv4.address)" = "$BRIDGE_CIDR"
-    check "VIP and master IPs avoid the DHCP range and the bridge" -- address_plan_is_sane
+    check "VIP and controller IPs avoid the DHCP range and the bridge" -- address_plan_is_sane
     check "VIP $VIP is free" -- vip_is_free
     check "storage pool $STORAGE_POOL exists" -- "$LXC" storage show "$STORAGE_POOL"
     check "  >= 30 GiB free" -- pool_free_ge 30

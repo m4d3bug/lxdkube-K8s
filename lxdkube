@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# lxdkube -- a 3-master HA Kubernetes control plane in Debian 13 LXC containers.
+# lxdkube -- a 3-controller HA Kubernetes control plane in Debian 13 LXC containers.
 #
 #   lxdkube incus-init             once per host: Incus, kernel modules, sysctls, bridge, storage pool
 #   lxdkube pve-init               once per PVE host: kernel modules, sysctls, template, bridge/pool check
-#   lxdkube create                 apply the node profile and launch the three masters
-#   lxdkube prepare                containerd 2.x + kubelet/kubeadm/kubectl in every master
+#   lxdkube create                 apply the node profile and launch the three controllers
+#   lxdkube prepare                the pinned k0s binary in every controller
 #   lxdkube preflight              host + node checks; bootstrap refuses to run otherwise
-#   lxdkube bootstrap              kubeadm init -> kube-vip -> kubeadm join -> CNI
+#   lxdkube bootstrap              k0s controller #1 -> keepalived VIP -> join controllers -> CNI
 #   lxdkube validate [STAGE...]    etcd | ha-vip | reboot | connectivity (default: all)
-#   lxdkube kubectl -- ARGS...     kubectl on the first running master
-#   lxdkube destroy                delete the masters and the profile; the host setup stays
+#   lxdkube kubectl -- ARGS...     kubectl on the first running controller
+#   lxdkube destroy                delete the controllers and the profile; the host setup stays
 #
 # Order: (incus-init | pve-init) -> create -> prepare -> preflight -> bootstrap -> validate
 set -euo pipefail
@@ -37,11 +37,11 @@ case "$stage" in
     kubectl)
         for name in "${NODE_NAMES[@]}"; do
             if running "$name"; then
-                in_node "$name" -- kubectl --kubeconfig /etc/kubernetes/admin.conf "$@"
+                in_node "$name" -- k0s kubectl --kubeconfig /var/lib/k0s/pki/admin.conf "$@"
                 exit
             fi
         done
-        die "no master is running" ;;
+        die "no controller is running" ;;
     destroy) require_root; exec "$ROOT/host/destroy.sh" ;;
     help) sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
     *) die "unknown stage '$stage' (try: lxdkube help)" ;;

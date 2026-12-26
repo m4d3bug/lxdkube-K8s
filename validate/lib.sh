@@ -5,31 +5,31 @@ NS=lxdkube-validate            # namespace for everything validation creates; de
 WATCH_PID=
 WATCH_LOG=$STATE/validate-vip.log
 
-# kctl [--] ARGS... -> kubectl with the admin kubeconfig, on the first master that answers.
-# The kubeconfig points at the VIP, so every call goes through kube-vip.
+# kctl [--] ARGS... -> kubectl with the admin kubeconfig, on the first controller that answers.
+# The kubeconfig points at the VIP, so every call goes through the keepalived VIP.
 kctl() {
     local name
     [ "${1:-}" != -- ] || shift
     for name in "${NODE_NAMES[@]}"; do
         if running "$name"; then
-            in_node "$name" -- kubectl --kubeconfig /etc/kubernetes/admin.conf --request-timeout=5s "$@" && return 0
+            in_node "$name" -- k0s kubectl --kubeconfig /var/lib/k0s/pki/admin.conf --request-timeout=5s "$@" && return 0
         fi
     done
     return 1
 }
 
-# etcdctl_in NAME ARG... -> etcdctl against the etcd member on NAME, with its peer certificates.
+# etcdctl_in NAME ARG... -> etcdctl against the k0s-managed etcd member on NAME. The etcd
+# process runs inside the k0s controller process (not a container), so etcdctl comes from
+# k0s's embedded bin dir and the certificates live in /var/lib/k0s/pki/etcd.
 etcdctl_in() {
-    local name=$1 id
+    local name=$1
     shift
-    id=$(in_node "$name" -- crictl ps --name '^etcd$' -q 2>/dev/null | head -n 1)
-    [ -n "$id" ] || return 1
-    in_node "$name" -- crictl exec "$id" etcdctl --command-timeout=1s --endpoints=https://127.0.0.1:2379 \
-        --cacert=/etc/kubernetes/pki/etcd/ca.crt --cert=/etc/kubernetes/pki/etcd/server.crt \
-        --key=/etc/kubernetes/pki/etcd/server.key "$@"
+    in_node "$name" -- /var/lib/k0s/bin/etcdctl --command-timeout=1s --endpoints=https://127.0.0.1:2379 \
+        --cacert=/var/lib/k0s/pki/etcd/ca.crt --cert=/var/lib/k0s/pki/etcd/server.crt \
+        --key=/var/lib/k0s/pki/etcd/server.key "$@"
 }
 
-# etcd_any ARG... -> the first master whose etcd member answers.
+# etcd_any ARG... -> the first controller whose etcd member answers.
 etcd_any() {
     local name
     for name in "${NODE_NAMES[@]}"; do
@@ -61,8 +61,8 @@ leader_name() { { etcd_any member list -w json 2>/dev/null || true; } | etcd_jso
 
 vip_ok() { [ "$(curl -sk --max-time 2 "https://$VIP:6443/readyz")" = ok ]; }
 
-# vip_left NAME -> the VIP is on exactly one master, not on NAME, and answers there. After its
-# lease has expired the old holder keeps the address until its kube-vip notices and exits, and
+# vip_left NAME -> the VIP is on exactly one controller, not on NAME, and answers there. After
+# the VRRP hold timer expires, the backup takes over, and
 # for those seconds the host's ARP entry flips between the two.
 vip_left() {
     local holders
@@ -70,7 +70,7 @@ vip_left() {
     [ "$(wc -w <<<"$holders")" -eq 1 ] && [ "$holders" != "$1" ] && vip_ok
 }
 
-# vip_holders -> the masters that carry the VIP on NODE_INTERFACE (normally exactly one).
+# vip_holders -> the controllers that carry the VIP on NODE_INTERFACE (normally exactly one).
 vip_holders() {
     local name
     for name in "${NODE_NAMES[@]}"; do
@@ -128,7 +128,7 @@ within() {
     done
 }
 
-# node_healthy [NAME] [SINCE] -> the master is up as a node: container running, Node Ready,
+# node_healthy [NAME] [SINCE] -> the controller is up as a node: container running, Node Ready,
 # every kube-system pod on it Running and Ready, its etcd member answering. With SINCE (an RFC
 # 3339 UTC time) all of it must be from after SINCE: the kubelet has renewed the node lease, and
 # every pod has become Ready again, so a status left over from before a restart does not count.
@@ -161,8 +161,8 @@ wait_healthy() {
     elapsed "$start"
 }
 
-# write_on_survivor KEY VICTIM -> create a ConfigMap on a master other than VICTIM, through that
-# master's own apiserver address, and read it from another one. Needs no VIP and no VICTIM.
+# write_on_survivor KEY VICTIM -> create a ConfigMap on a controller other than VICTIM, through that
+# controller's own apiserver address, and read it from another one. Needs no VIP and no VICTIM.
 write_on_survivor() {
     local key=$1 victim=$2 i writer=-1 reader=-1
     for i in "${!NODE_NAMES[@]}"; do
@@ -171,24 +171,24 @@ write_on_survivor() {
         if [ "$writer" -ge 0 ]; then reader=$i; else writer=$i; fi
     done
     [ "$reader" -ge 0 ] || return 1
-    in_node "${NODE_NAMES[writer]}" -- kubectl --kubeconfig /etc/kubernetes/admin.conf --request-timeout=5s \
+    in_node "${NODE_NAMES[writer]}" -- k0s kubectl --kubeconfig /var/lib/k0s/pki/admin.conf --request-timeout=5s \
         --server "https://${NODE_IPS[writer]}:6443" -n "$NS" create configmap "$key" --from-literal=ok=yes >/dev/null 2>&1 || return 1
-    [ "$(in_node "${NODE_NAMES[reader]}" -- kubectl --kubeconfig /etc/kubernetes/admin.conf --request-timeout=5s \
+    [ "$(in_node "${NODE_NAMES[reader]}" -- k0s kubectl --kubeconfig /var/lib/k0s/pki/admin.conf --request-timeout=5s \
         --server "https://${NODE_IPS[reader]}:6443" -n "$NS" get configmap "$key" -o 'jsonpath={.data.ok}' 2>/dev/null)" = yes ]
 }
 
-# etcd_pid NAME -> PID of the etcd process on NAME.
-etcd_pid() { in_node "$1" -- crictl inspect "$(in_node "$1" -- crictl ps --name '^etcd$' -q | head -n 1)" | jq -r '.info.pid'; }
+# etcd_pid NAME -> PID of the k0s-managed etcd process on NAME.
+etcd_pid() { in_node "$1" -- pgrep -f '/var/lib/k0s/bin/etcd' | head -n 1; }
 
 # write_through_vip KEY -> create a ConfigMap through the VIP, then read it from the apiserver of
-# another master by its own address: the write is in etcd, not just in one apiserver's memory.
+# another controller by its own address: the write is in etcd, not just in one apiserver's memory.
 write_through_vip() {
     local key=$1 i name
     kctl -n "$NS" create configmap "$key" --from-literal=ok=yes >/dev/null 2>&1 || return 1
     for i in "${!NODE_NAMES[@]}"; do
         name=${NODE_NAMES[i]}
         running "$name" || continue
-        if [ "$(in_node "$name" -- kubectl --kubeconfig /etc/kubernetes/admin.conf --request-timeout=5s \
+        if [ "$(in_node "$name" -- k0s kubectl --kubeconfig /var/lib/k0s/pki/admin.conf --request-timeout=5s \
             --server "https://${NODE_IPS[i]}:6443" -n "$NS" get configmap "$key" -o 'jsonpath={.data.ok}' 2>/dev/null)" = yes ]; then
             return 0
         fi
@@ -196,16 +196,17 @@ write_through_vip() {
     return 1
 }
 
-# lease_holders_ready NAME -> kube-vip, the scheduler and the controller manager on NAME are
-# Running and Ready.
+# lease_holders_ready NAME -> kube-scheduler and kube-controller-manager static pods on NAME
+# are Running and Ready. The VIP holder is not probed here: k0s's keepalived runs inside the
+# k0s controller process, not as a pod.
 lease_holders_ready() {
     local pods
     pods=$(kctl -n kube-system get pods --field-selector "spec.nodeName=$1" -o json 2>/dev/null) || return 1
     [ "$(jq -r '
-        [.items[] | select(.metadata.name | test("^(kube-vip|kube-scheduler|kube-controller-manager)-"))] as $all
+        [.items[] | select(.metadata.name | test("^(kube-scheduler|kube-controller-manager)-"))] as $all
         | [$all[] | select(.status.phase == "Running"
                            and ([.status.containerStatuses[]? | select(.ready)] | length) == (.spec.containers | length))]
-        | length == 3 and ($all | length) == 3' <<<"$pods" 2>/dev/null)" = true ]
+        | length == 2 and ($all | length) == 2' <<<"$pods" 2>/dev/null)" = true ]
 }
 
 # same_value A B C -> all three arguments are equal and not empty.

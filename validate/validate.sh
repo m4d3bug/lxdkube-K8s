@@ -16,9 +16,10 @@ require_root
 require_incus
 mkdir -p "$STATE"
 
-# The etcd stage freezes the etcd process of a master for FREEZE seconds. VIP_LIMIT is what the
-# VIP is given to move, in every stage: kube-vip's lease lasts 15 s and a candidate retries every
-# 2 s, so about 20 s is the mechanism's own bound, and the rest is for a loaded host.
+# The etcd stage freezes the k0s-managed etcd process of a controller for FREEZE seconds.
+# VIP_LIMIT is what the VIP is given to move, in every stage: keepalived's default advert
+# interval is 1 s with a hold time of ~3 s, so about 20 s is the mechanism's own bound, and
+# the rest is for a loaded host.
 FREEZE=40
 VIP_LIMIT=40
 # MASTER_STOP_TIMEOUT in whole seconds ("20s", "90", "2min", "500ms", "1h").
@@ -99,7 +100,7 @@ run_stage() {  # run_stage LABEL FUNCTION
 etcd_has_quorum() {
     local name members leaders=() terms=()
     members=$(voting_members)
-    check "etcd's voting members are exactly the three masters" -- members_are_the_masters
+    check "etcd's voting members are exactly the three controllers" -- members_are_the_masters
     for name in "${NODE_NAMES[@]}"; do
         leaders+=("$(etcd_leader "$name" 2>/dev/null || true)")
         terms+=("$(etcd_term "$name" 2>/dev/null || true)")
@@ -132,17 +133,15 @@ no_etcd_alarm() {
     [ -z "$out" ] || { echo "$out"; return 1; }
 }
 
-# vip_has_one_owner -> who carries the VIP, and that kube-vip, the API and the host's ARP table
-# agree. Sets HOLDER.
+# vip_has_one_owner -> who carries the VIP, and that keepalived, the API and the host's ARP
+# table agree. Sets HOLDER.
 vip_has_one_owner() {
     local holders
     holders=$(vip_holders)
     HOLDER=${holders:-}
-    check "exactly one master carries the VIP $VIP (on $NODE_INTERFACE)" -- test "$(wc -w <<<"$holders")" -eq 1
-    check "kube-vip's leader lease plndr-cp-lock is held by that master" \
-        -- test "$(kctl -n kube-system get lease plndr-cp-lock -o 'jsonpath={.spec.holderIdentity}' 2>/dev/null || true)" = "$HOLDER"
+    check "exactly one controller carries the VIP $VIP (on $NODE_INTERFACE)" -- test "$(wc -w <<<"$holders")" -eq 1
     check "the API answers through the VIP" -- vip_ok
-    check "the host's ARP entry for the VIP is that master's MAC" \
+    check "the host's ARP entry for the VIP is that controller's MAC" \
         -- test "$(vip_neighbor_mac)" = "$(node_mac "$HOLDER" 2>/dev/null || true)"
 }
 
@@ -165,12 +164,12 @@ stage_etcd() {
     local victim pid term_before t0 elect hold gap
     etcd_has_quorum
     [ -n "$LEADER_NODE" ] || return
-    # The worst case is one master losing two things at once: the raft leader, and the etcd
-    # member that the VIP holder's kube-vip needs to renew its lease. So the VIP holder is made
-    # the raft leader first, and then its etcd process is frozen for FREEZE seconds.
+    # The worst case is one controller losing two things at once: the raft leader, and the etcd
+    # member that the VIP holder's keepalived advertises. So the VIP holder is made the raft
+    # leader first, and then its etcd process is frozen for FREEZE seconds.
     victim=$(vip_holders)
     if [ "$(wc -w <<<"$victim")" -ne 1 ]; then
-        check "exactly one master carries the VIP, so that its etcd can be frozen" -- false
+        check "exactly one controller carries the VIP, so that its etcd can be frozen" -- false
         return
     fi
     if [ "$LEADER_NODE" != "$victim" ]; then
@@ -199,10 +198,11 @@ stage_etcd() {
     NEW_LEADER_NODE=$(leader_name "${NEW_LEADER:-}" 2>/dev/null || true)
     check "the two survivors elect a new leader within 15 s (took ${elect} s: ${NEW_LEADER_NODE:-nobody}, seen from ${SEEN_FROM:-nobody})" \
         -- under "$elect" 15 "the election took"
-    check "a write on a surviving master is committed while the old leader is still down" -- write_on_survivor "quorum-$(date +%s)" "$victim"
-    # kube-vip renews its lease through the API server of its own master, and that one needs this
-    # etcd. The renewal fails at once, but the lease stays valid for its 15 s duration: only its
-    # expiry lets a survivor take the lease, and the address with it.
+    check "a write on a surviving controller is committed while the old leader is still down" -- write_on_survivor "quorum-$(date +%s)" "$victim"
+    # keepalived only advertises while it sees the API of the VIP holder healthy; the k0s
+    # controller (and with it the local etcd the keepalived instance belongs to) is frozen, so
+    # the VRRP advertisements stop, the backup's hold timer (3 x advert interval) expires, and
+    # a survivor takes the address.
     # For a few seconds the old holder still carries the address beside the new one, so what is
     # waited for is that it has let go of it.
     if within "$VIP_LIMIT" vip_left "$victim"; then
@@ -223,21 +223,22 @@ stage_etcd() {
     check "the raft term advanced ($term_before -> ${TERM:-?}): the old leader cannot resume with stale authority" \
         -- awk -v o="$term_before" -v n="${TERM:-0}" 'BEGIN { exit !(n > o) }'
     check "the resumed member follows the new leader $NEW_LEADER_NODE (no leadership flap)" -- same_value "${LEADER_ID:-}" "${NEW_LEADER:-}" "${NEW_LEADER:-}"
-    # The freeze outlasted the renew deadline of kube-vip, the scheduler and the controller
-    # manager on the victim: each gave up its lease and exited, and the kubelet starts them again.
-    # It restarts a container that has crashed before only after 10 s, doubled at every further
-    # crash and up to 5 min, so a master whose lease holders have crashed often needs that long.
-    info "waiting for kube-vip, the scheduler and the controller manager on $victim to come back on their own"
+    # The freeze outlasted keepalived's view of the API and the leases of the scheduler and
+    # the controller manager on the victim: each gave up its lease and exited, and the kubelet
+    # starts them again. It restarts a container that has crashed before only after 10 s,
+    # doubled at every further crash and up to 5 min, so a controller whose lease holders have
+    # crashed often needs that long.
+    info "waiting for the scheduler and the controller manager on $victim to come back on their own"
     if t=$(within 360 lease_holders_ready "$victim" && elapsed "$t0"); then
         check "they are Running and Ready again, $(awk -v h="$hold" -v t="$t" 'BEGIN { printf "%.0f", t - h }') s after the resume" -- true
     else
-        check "kube-vip, the scheduler or the controller manager on $victim is not Ready 360 s after the resume" -- false
+        check "the scheduler or the controller manager on $victim is not Ready 360 s after the resume" -- false
     fi
 }
 
 # --- ha-vip ------------------------------------------------------------------------------------------------
 
-# vip_moved_from NAME -> another master carries the VIP and answers.
+# vip_moved_from NAME -> another controller carries the VIP and answers.
 vip_moved_from() { [ "$(vip_holders)" != "$1" ] && vip_ok; }
 
 stage_ha_vip() {
@@ -260,17 +261,17 @@ stage_ha_vip() {
         stop_watch >/dev/null
         gap=$(vip_gap "$WATCH_LOG")
         if [ "$fn" = node_stop ]; then
-            # Beyond its stop timeout systemd has not stopped the master, only killed what would not
-            # stop (the API server: docs/04).
-            check "systemd stopped the master within its stop timeout ($MASTER_STOP_TIMEOUT): stop returned after ${stop_s} s" \
+            # Beyond its stop timeout systemd has not stopped the controller, only killed what would
+            # not stop (the API server: docs/04).
+            check "systemd stopped the controller within its stop timeout ($MASTER_STOP_TIMEOUT): stop returned after ${stop_s} s" \
                 -- under "$stop_s" "$((STOP_TIMEOUT_S + 15))" "stop took"
         fi
         info "the VIP went from $holder to ${after:-nobody}; the API was unreachable for $gap s"
-        check "another master takes the VIP over" -- test "${after:-}" != "$holder"
+        check "another controller takes the VIP over" -- test "${after:-}" != "$holder"
         check "within $VIP_LIMIT s (took $gap s)" -- under "$gap" "$VIP_LIMIT" "the takeover took"
         check "the host's ARP entry for the VIP now points at $after" \
             -- test "$(vip_neighbor_mac)" = "$(node_mac "$after" 2>/dev/null || true)"
-        check "with two masters the cluster still commits writes" -- write_through_vip "failover-$(date +%s)"
+        check "with two controllers the cluster still commits writes" -- write_through_vip "failover-$(date +%s)"
 
         info "--- starting $holder again"
         since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -286,13 +287,15 @@ stage_ha_vip() {
 
 # --- reboot ------------------------------------------------------------------------------------------------
 
-# shellcheck disable=SC2016  # the shell inside the master expands the paths
+# shellcheck disable=SC2016  # the shell inside the controller expands the paths
 sysctls_applied() { in_node "$1" -- sh -c 'test "$(cat /proc/sys/net/ipv4/ip_forward)" = 1 && test "$(cat /proc/sys/net/bridge/bridge-nf-call-iptables)" = 1'; }
-kube_vip_ready() { [ "$(kctl -n kube-system get pod "kube-vip-$1" -o 'jsonpath={.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" = True ]; }
+# keepalived runs inside the k0s controller process; the k0s service being active is what
+# proves the VRRP instance is up again after a restart.
+k0s_service_active() { in_node "$1" -- systemctl is-active --quiet k0scontroller; }
 
 stage_reboot() {
     local name since t0 t gap holder restart_s
-    info "probing the API through the VIP every 0.5 s while each master is restarted in turn"
+    info "probing the API through the VIP every 0.5 s while each controller is restarted in turn"
     start_watch
     for name in "${NODE_NAMES[@]}"; do
         holder=$(vip_holders)
@@ -310,7 +313,7 @@ stage_reboot() {
         fi
         check "  /dev/kmsg is there again (a profile device, not a one-off mknod)" -- in_node "$name" -- test -c /dev/kmsg
         check "  the sysctls are applied again (ip_forward, bridge-nf-call-iptables)" -- sysctls_applied "$name"
-        check "  kube-vip is running on it again" -- kube_vip_ready "$name"
+        check "  the k0s controller service (with its keepalived instance) is active again" -- k0s_service_active "$name"
         gap=$(vip_gap "$WATCH_LOG" "$t0")
         info "  API through the VIP during this restart (the VIP was on $holder): unreachable for $gap s"
     done
@@ -346,7 +349,7 @@ stage_post_reboot() {
     for name in "${NODE_NAMES[@]}"; do
         if t=$(wait_healthy "$name" 300 "$since"); then ready=$((ready + 1)); else check "$name is not back 300 s after the boot" -- false; fi
     done
-    check "all three masters came back on their own (boot.autostart): full members again, $(awk '{printf "%d", $1}' /proc/uptime) s after the kernel started" -- test "$ready" -eq 3
+    check "all three controllers came back on their own (onboot=1): full members again, $(awk '{printf "%d", $1}' /proc/uptime) s after the kernel started" -- test "$ready" -eq 3
     etcd_has_quorum
     vip_has_one_owner
 }
@@ -360,14 +363,14 @@ apply_netcheck() {
     for name in "${NODE_NAMES[@]}"; do
         running "$name" || continue
         push_file "$name" "$STATE/validate-netcheck.yaml" /etc/lxdkube/validate-netcheck.yaml
-        if in_node "$name" -- kubectl --kubeconfig /etc/kubernetes/admin.conf --request-timeout=20s apply -f /etc/lxdkube/validate-netcheck.yaml; then
+        if in_node "$name" -- k0s kubectl --kubeconfig /var/lib/k0s/pki/admin.conf --request-timeout=20s apply -f /etc/lxdkube/validate-netcheck.yaml; then
             return 0
         fi
     done
     return 1
 }
 
-netcheck_ready() { [ "$(kctl -n "$NS" get daemonset netcheck -o 'jsonpath={.status.numberReady}' 2>/dev/null)" = 3 ]; }
+netcheck_ready() { [ "$(kctl -n "$NS" get daemonset netcheck -o 'jsonpath={.status.numberReady}' 2>/dev/null)" = ${#NODE_NAMES[@]} ]; }
 
 # pod_gets CLIENT TARGET ADDRESS EXPECTED_BODY -> wget inside CLIENT returns the expected body.
 pod_gets() {
@@ -403,10 +406,10 @@ single_iptables_backend() {
 stage_connectivity() {
     local i j cip pods expected
     ensure_namespace
-    info "starting one test pod per master (DaemonSet netcheck in namespace $NS)"
+    info "starting one test pod per controller (DaemonSet netcheck in namespace $NS)"
     render_netcheck
     apply_netcheck >/dev/null
-    check "three test pods, one per master, Running and Ready" -- within 240 netcheck_ready
+    check "test pods, one per node, Running and Ready" -- within 240 netcheck_ready
 
     P_NAME=() P_NODE=() P_IP=()
     pods=$(kctl -n "$NS" get pods -l k8s-app=netcheck -o 'jsonpath={range .items[*]}{.metadata.name} {.spec.nodeName} {.status.podIP}{"\n"}{end}')
