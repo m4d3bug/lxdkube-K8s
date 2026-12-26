@@ -119,6 +119,53 @@ EOF
         '    SystemdCgroup = true' \
         >"$STATE/containerd-10-lxc.toml"
     push_file "$name" "$STATE/containerd-10-lxc.toml" /etc/k0s/containerd.d/10-lxc.toml
+
+    # The worker's own k0s.yaml: the cluster-wide spec plus NLLB (the keepalived VIP does not
+    # round-robin the konnectivity port, so workers need the local Envoy to reach every
+    # controller). k0s reads it at start; a worker already running picks it up on restart.
+    cat >"$STATE/k0s-$name.yaml" <<EOF
+apiVersion: k0s.k0sproject.io/v1beta1
+kind: ClusterConfig
+metadata:
+  name: lxdkube
+spec:
+  api:
+    address: $ip
+    k0sApiPort: $K0S_JOIN_PORT
+    port: 6443
+    sans:
+      - $ip
+      - $VIP
+  network:
+    provider: calico
+    podCIDR: $POD_CIDR
+    serviceCIDR: $SERVICE_CIDR
+    clusterDomain: $DNS_DOMAIN
+    calico:
+      mode: vxlan
+      ipAutodetectionMethod: interface=$NODE_INTERFACE
+    nodeLocalLoadBalancing:
+      enabled: true
+      type: EnvoyProxy
+    controlPlaneLoadBalancing:
+      enabled: true
+      type: Keepalived
+      keepalived:
+        vrrpInstances:
+          - virtualIPs: ["$VIP/32"]
+            authPass: $K0S_VRRP_PASS
+            interface: $NODE_INTERFACE
+            virtualRouterID: $K0S_VRRP_ID
+  storage:
+    type: etcd
+    etcd:
+      peerAddress: $ip
+  telemetry:
+    enabled: false
+EOF
+    push_file "$name" "$STATE/k0s-$name.yaml" /etc/k0s/k0s.yaml
+    in_node "$name" -- test -s /etc/k0s/k0s.yaml || die "k0s.yaml did not land in $name"
+
     if in_node "$name" -- systemctl is-enabled --quiet k0sworker 2>/dev/null; then
         in_node "$name" -- systemctl restart k0sworker
     fi

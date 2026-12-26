@@ -47,13 +47,10 @@ metadata:
 spec:
   api:
     address: $ip
-    externalAddress: $VIP
     k0sApiPort: $K0S_JOIN_PORT
     port: 6443
     sans:
 $sans
-  konnectivity:
-    externalAddress: $VIP
   network:
     provider: calico
     podCIDR: $POD_CIDR
@@ -62,6 +59,13 @@ $sans
     calico:
       mode: vxlan
       ipAutodetectionMethod: interface=$NODE_INTERFACE
+    # Workers reach the API and konnectivity servers through an Envoy on localhost that
+    # fans out over all controllers. Required with a keepalived VIP: the VIP does not
+    # round-robin port 8132, so agents connected via VIP only ever reach one controller,
+    # and exec/logs/webhook calls through the other apiservers fail ("No agent available").
+    nodeLocalLoadBalancing:
+      enabled: true
+      type: EnvoyProxy
     controlPlaneLoadBalancing:
       enabled: true
       type: Keepalived
@@ -110,10 +114,10 @@ chmod 0600 "$STATE/admin.conf"
 
 # 2. Remaining controllers. Join tokens live 1 h by default: a resumed run mints fresh ones.
 # A controller join token is a kubeconfig against the k0s join API (k0sApiPort, default 9443).
-# k0s builds the token's server URL from spec.api.externalAddress:api.port — the kube API
-# (6443), which has no join handler and answers 401. The keepalived VIP forwards only the API
-# port, so the join goes straight to the first controller's k0s API instead: rewrite the
-# server line of the minted kubeconfig before pushing it.
+# k0s writes the token's server URL from the API address and the kube port (6443), which has
+# no join handler and answers 401. The keepalived VIP forwards only the API port, so the join
+# goes straight to the first controller's own k0s API instead: rewrite the server line of the
+# minted kubeconfig before pushing it.
 pending=()
 for i in 1 2; do
     controller_joined "${NODE_NAMES[i]}" || pending+=("$i")
@@ -122,7 +126,7 @@ if [ ${#pending[@]} -gt 0 ]; then
     in_node "$FIRST" -- sh -c 'k0s token create --role controller --expiry 1h' \
         >"$STATE/k0s-controller-token" 2>/dev/null
     [ -s "$STATE/k0s-controller-token" ] || die "could not mint a controller join token on $FIRST"
-    sed "s|https://$VIP:$K0S_API_PORT|https://${NODE_IPS[0]}:$K0S_JOIN_PORT|" \
+    sed -E "s|https://[^:]+:[0-9]+|https://${NODE_IPS[0]}:$K0S_JOIN_PORT|" \
         "$STATE/k0s-controller-token" >"$STATE/k0s-controller-token.tmp"
     mv -f "$STATE/k0s-controller-token.tmp" "$STATE/k0s-controller-token"
     for i in "${pending[@]}"; do
