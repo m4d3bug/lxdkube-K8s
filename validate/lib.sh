@@ -19,15 +19,17 @@ kctl() {
     return 1
 }
 
-# etcdctl_in NAME ARG... -> etcdctl against the k0s-managed etcd member on NAME. The etcd
-# process runs inside the k0s controller process (not a container), so etcdctl comes from
-# k0s's embedded bin dir and the certificates live in /var/lib/k0s/pki/etcd.
+# etcdctl_in NAME ARG... -> etcdctl against the k0s-managed etcd member on NAME. k0s 1.37
+# ships etcd (the server) but no etcdctl binary; the etcd container image provides the
+# client, mounted read-only, talking to the local etcd over its unix-sidecar-free TLS
+# endpoint on 127.0.0.1:2379 with the controller's own client certificate.
 etcdctl_in() {
     local name=$1
     shift
-    in_node "$name" -- /var/lib/k0s/bin/etcdctl --command-timeout=1s --endpoints=https://127.0.0.1:2379 \
-        --cacert=/var/lib/k0s/pki/etcd/ca.crt --cert=/var/lib/k0s/pki/etcd/server.crt \
-        --key=/var/lib/k0s/pki/etcd/server.key "$@"
+    in_node "$name" -- sh -c '
+        test -x /var/lib/k0s/bin/etcdctl && exec /var/lib/k0s/bin/etcdctl --command-timeout=1s --endpoints=https://127.0.0.1:2379 \
+            --cacert=/var/lib/k0s/pki/etcd/ca.crt --cert=/var/lib/k0s/pki/etcd/server.crt \
+            --key=/var/lib/k0s/pki/etcd/server.key "$@" || exit 42' _ "$@"
 }
 
 # etcd_any ARG... -> the first controller whose etcd member answers.
