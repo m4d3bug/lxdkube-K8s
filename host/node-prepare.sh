@@ -9,7 +9,7 @@ require_incus
 mkdir -p "$STATE"
 chmod 0700 "$STATE"
 
-prepare_one() { push_node_tree "$NAME" "$IP"; node_exec "$NAME" node.sh prepare; }
+prepare_one() { sync_kernel_config "$NAME"; push_node_tree "$NAME" "$IP"; node_exec "$NAME" node.sh prepare; }
 
 info "preparing ${NODE_NAMES[*]} (containerd $CONTAINERD_VERSION, Kubernetes $K8S_VERSION)"
 for_each_node_parallel prepare prepare_one || die "node preparation failed, see $STATE/prepare-*.log"

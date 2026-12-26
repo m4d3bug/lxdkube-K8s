@@ -232,6 +232,17 @@ EOF
     fi
 }
 
+# sync_kernel_config NAME -> copy the PVE host's /boot/config-$(uname -r) into the CT rootfs.
+# The Incus backend still bind-mounts /boot read-only; PVE avoids a host-local bind mount so
+# pct migrate / HA relocation is allowed.
+sync_kernel_config() {
+    local name=$1 host ctid
+    is_pve || return 0
+    host=$(pve_host_of "$name")
+    ctid=$(pve_ctid_of "$name")
+    host_run "$host" sh -c 'k="config-$(uname -r)"; pct push "$1" "/boot/$k" "/boot/$k" >/dev/null && pct exec "$1" -- chmod 0444 "/boot/$k"' _ "$ctid"
+}
+
 # node_exec NAME SCRIPT ARGS... -> run a script shipped in node/ inside container NAME.
 node_exec() {
     local name=$1 script=$2

@@ -59,7 +59,6 @@ create_pve() {
                 grep -qxF 'lxc.cgroup2.devices.allow: c 1:11 rwm' '$conf' || printf '%s\n' 'lxc.cgroup2.devices.allow: c 1:11 rwm' >> '$conf'
                 grep -qxF 'lxc.mount.entry: /dev/kmsg dev/kmsg none bind,optional,create=file' '$conf' || printf '%s\n' 'lxc.mount.entry: /dev/kmsg dev/kmsg none bind,optional,create=file' >> '$conf'
             "
-            host_run "$host" pct set "$ctid" -mp0 /boot,mp=/boot,ro=1 >/dev/null
         fi
         running "$name" || node_start "$name"
     done
@@ -71,6 +70,10 @@ for name in "${NODE_NAMES[@]}"; do
     booted() { [[ $(in_node "$name" -- systemctl is-system-running 2>/dev/null) =~ ^(running|degraded)$ ]]; }
     wait_for 180 "$name booted" booted
 done
+
+if is_pve; then
+    for name in "${NODE_NAMES[@]}"; do sync_kernel_config "$name"; done
+fi
 
 if is_pve; then
     for i in "${!NODE_NAMES[@]}"; do

@@ -20,6 +20,7 @@ preflight_one() {
         echo "$NAME is already a control-plane node, skipping"
         return 0
     fi
+    sync_kernel_config "$NAME"
     push_node_tree "$NAME" "$IP"
     node_exec "$NAME" node.sh preflight
 }
