@@ -16,6 +16,11 @@ chmod 0700 "$STATE"
 
 KC=(k0s kubectl --kubeconfig /var/lib/k0s/pki/admin.conf)
 
+# WORKER_NAMES / WORKER_IPS feed the node routing helpers in lib/cluster.sh
+# (in_node, push_file, pve_pct_any): the arrays are declared before any call.
+WORKER_NAMES=()
+WORKER_IPS=()
+
 worker_api_up() {
     [ "$(in_node "$FIRST" -- "${KC[@]}" --server "https://$VIP:$K0S_API_PORT" --request-timeout=5s \
         get --raw=/readyz 2>/dev/null)" = ok ]
@@ -85,6 +90,7 @@ MASTER_STOP_TIMEOUT=$MASTER_STOP_TIMEOUT
 ETCD_FSYNC_MAX_MS=$ETCD_FSYNC_MAX_MS
 EOF
     push_file "$name" "$STATE/node-$name.env" /etc/lxdkube/node.env
+    in_node "$name" -- mkdir -p /etc/lxdkube /opt/lxdkube
     if is_pve; then
         whost="$host"
         wctid="$ctid"
@@ -98,6 +104,24 @@ EOF
     fi
     in_node "$name" -- env LXDKUBE_NODE_ENV=/etc/lxdkube/node.env bash /opt/lxdkube/node.sh prepare \        >"$STATE/prepare-$name.log" 2>&1 \
         || { tail -n 15 "$STATE/prepare-$name.log" >&2; die "worker prepare failed on $name"; }
+
+    # k0s's placeholder containerd.toml has no LXC deltas: pod sandboxes die with
+    # "nsexec: failed to update /proc/self/oom_score_adj: Permission denied" and AppArmor
+    # cannot load. Ship the same three settings the kubeadm backend pins (node/containerd-
+    # config.toml) as a snippet; k0s imports /etc/k0s/containerd.d/*.toml on every start.
+    in_node "$name" -- mkdir -p /etc/k0s/containerd.d
+    printf '%s\n' \
+        '[plugins."io.containerd.cri.v1.runtime"]' \
+        '  disable_apparmor = true' \
+        '  restrict_oom_score_adj = true' \
+        '' \
+        '  [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.runc.options]' \
+        '    SystemdCgroup = true' \
+        >"$STATE/containerd-10-lxc.toml"
+    push_file "$name" "$STATE/containerd-10-lxc.toml" /etc/k0s/containerd.d/10-lxc.toml
+    if in_node "$name" -- systemctl is-enabled --quiet k0sworker 2>/dev/null; then
+        in_node "$name" -- systemctl restart k0sworker
+    fi
 
     if in_node "$name" -- systemctl is-enabled --quiet k0sworker 2>/dev/null; then
         info "$name already runs a k0s worker"
