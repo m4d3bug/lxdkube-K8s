@@ -40,6 +40,9 @@ push_file() {
     echo "push_file $1 $3" >>calls
     mkdir -p "$(dirname "$1$3")"
     cp "$2" "$1$3"
+    case "$3" in
+        /etc/lxdkube/controller-token) touch "$1/joined" "$1/k0s.yaml" ;;
+    esac
 }
 in_node() {
     local node=$1
@@ -52,8 +55,10 @@ in_node() {
         'mkdir -p '*) mkdir -p "$node$3" ;;
         'systemctl is-enabled --quiet k0scontroller') test -f "$node/joined" ;;
         'sh -c k0s install controller -c /etc/k0s/k0s.yaml --ignore-pre-flight-checks --start') touch "$node/joined" "$node/k0s.yaml" ;;
-        'sh -c k0s token create --role controller --expiry 1h') echo controller-token ;;
+        'sh -c k0s token create --role controller --expiry 1h')
+            printf 'apiVersion: v1\nclusters:\n- cluster:\n    server: https://192.168.99.20:6443\n  name: k0s\nusers:\n- name: controller-bootstrap\n  user:\n    token: test-token\n' ;;
         'sh -c k0s install controller --token-file /etc/lxdkube/controller-token -c /etc/k0s/k0s.yaml --ignore-pre-flight-checks --start')
+            grep -q "https://192.168.99.17:9443" "$node/etc/lxdkube/controller-token" || die "join token server was not rewritten to the join API"
             touch "$node/joined" "$node/k0s.yaml" ;;
         'k0s kubectl --kubeconfig /var/lib/k0s/pki/admin.conf '--server*get\ nodes\ -o\ wide) echo 'kcp1 Ready' ;;
         'k0s kubectl --kubeconfig /var/lib/k0s/pki/admin.conf '--server*get\ nodes\ --no-headers)

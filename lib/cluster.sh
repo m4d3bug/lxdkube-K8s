@@ -26,6 +26,7 @@ ENV_FILE=${LXDKUBE_ENV:-$ROOT/cluster.env}
 # k0s API surfaces: the data plane (6443), the controller join API (9443), konnectivity
 # agents (8132, plus its admin port 8133) and the keepalived userspace proxy (6444).
 K0S_API_PORT=${K0S_API_PORT:-6443}
+K0S_JOIN_PORT=${K0S_JOIN_PORT:-9443}
 
 LXC=${LXC:-incus}
 ETCD_FSYNC_MAX_MS=${ETCD_FSYNC_MAX_MS:-10}
