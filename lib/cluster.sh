@@ -149,15 +149,49 @@ pve_pct() {
     host_run "$host" pct "$@" "$ctid"
 }
 
+# pve_pct_any NAME ARGS... -> like pve_pct, but NAME may also be a worker (WORKER_NAMES/
+# WORKER_PVE_HOSTS/WORKER_PVE_CTIDS, declared by create-workers). Controllers win on a
+# name collision.
+pve_pct_any() {
+    local name=$1
+    shift
+    if [ "${WORKER_NAMES+x}" = x ]; then
+        local i
+        for i in "${!WORKER_NAMES[@]}"; do
+            if [ "${WORKER_NAMES[i]}" = "$name" ]; then
+                host_run "${PVE_WORKER_HOSTS[i]}" pct "$@" "${PVE_WORKER_CTIDS[i]}"
+                return
+            fi
+        done
+    fi
+    pve_pct "$name" "$@"
+}
+
 # ic ARGS... -> run the container manager CLI (Incus/LXD only).
 ic() { "$LXC" "$@"; }
 
-# in_node NAME [--] COMMAND... -> run COMMAND inside container NAME.
+# in_node NAME [--] COMMAND... -> run COMMAND inside container NAME (controller or worker).
 in_node() {
     local name=$1 host ctid qargs
     shift
     [ "${1:-}" != -- ] || shift
     if is_pve; then
+        if [ "${WORKER_NAMES+x}" = x ]; then
+            local i
+            for i in "${!WORKER_NAMES[@]}"; do
+                if [ "${WORKER_NAMES[i]}" = "$name" ]; then
+                    host="${PVE_WORKER_HOSTS[i]}"
+                    ctid="${PVE_WORKER_CTIDS[i]}"
+                    if [ "$host" = local ]; then
+                        pct exec "$ctid" -- "$@"
+                    else
+                        qargs=$(printf '%q ' "$@")
+                        ssh -o BatchMode=yes "root@$host" "pct exec $ctid -- $qargs"
+                    fi
+                    return
+                fi
+            done
+        fi
         host=$(pve_host_of "$name")
         ctid=$(pve_ctid_of "$name")
         if [ "$host" = local ]; then
@@ -171,12 +205,25 @@ in_node() {
     fi
 }
 
+# node_location NAME -> prints "HOST CTID" for a controller or a worker.
+node_location() {
+    if [ "${WORKER_NAMES+x}" = x ]; then
+        local i
+        for i in "${!WORKER_NAMES[@]}"; do
+            if [ "${WORKER_NAMES[i]}" = "$1" ]; then
+                printf '%s %s\n' "${PVE_WORKER_HOSTS[i]}" "${PVE_WORKER_CTIDS[i]}"
+                return
+            fi
+        done
+    fi
+    printf '%s %s\n' "$(pve_host_of "$1")" "$(pve_ctid_of "$1")"
+}
+
 # push_file NAME LOCAL REMOTE -> copy a file into container NAME (quietly).
 push_file() {
     local name=$1 src=$2 dst=$3 host ctid tmp
     if is_pve; then
-        host=$(pve_host_of "$name")
-        ctid=$(pve_ctid_of "$name")
+        read -r host ctid <<<"$(node_location "$name")"
         if [ "$host" = local ]; then
             pct push "$ctid" "$src" "$dst" >/dev/null 2>&1 || die "failed to push $src into $name:$dst"
         else
@@ -195,8 +242,7 @@ push_file() {
 pull_file() {
     local name=$1 src=$2 dst=$3 host ctid tmp
     if is_pve; then
-        host=$(pve_host_of "$name")
-        ctid=$(pve_ctid_of "$name")
+        read -r host ctid <<<"$(node_location "$name")"
         if [ "$host" = local ]; then
             pct pull "$ctid" "$src" "$dst" >/dev/null 2>&1 || die "failed to pull $name:$src"
         else
@@ -306,33 +352,34 @@ require_incus() {
     "$LXC" storage list >/dev/null 2>&1 || die "$LXC daemon unreachable: run 'lxdkube incus-init' first"
 }
 
-# running NAME -> true if container NAME exists and is running.
+# running NAME -> true if container NAME exists and is running. NAME is looked up in
+# NODE_NAMES (controllers) first, then in WORKER_NAMES (workers, set by create-workers).
 running() {
     if is_pve; then
-        [ "$(pve_pct "$1" status 2>/dev/null | awk '{print $2}')" = "running" ]
+        [ "$(pve_pct_any "$1" status 2>/dev/null | awk '{print $2}')" = "running" ]
     else
         [ "$("$LXC" list --format csv -c s "$1" 2>/dev/null)" = "RUNNING" ]
     fi
 }
 
 node_exists() {
-    if is_pve; then pve_pct "$1" config >/dev/null 2>&1; else "$LXC" info "$1" >/dev/null 2>&1; fi
+    if is_pve; then pve_pct_any "$1" config >/dev/null 2>&1; else "$LXC" info "$1" >/dev/null 2>&1; fi
 }
 
 node_start() {
-    if is_pve; then pve_pct "$1" start >/dev/null; else "$LXC" start "$1" >/dev/null; fi
+    if is_pve; then pve_pct_any "$1" start >/dev/null; else "$LXC" start "$1" >/dev/null; fi
 }
 
 node_stop() {
-    if is_pve; then pve_pct "$1" shutdown >/dev/null; else "$LXC" stop "$1" >/dev/null; fi
+    if is_pve; then pve_pct_any "$1" shutdown >/dev/null; else "$LXC" stop "$1" >/dev/null; fi
 }
 
 node_stop_force() {
-    if is_pve; then pve_pct "$1" stop >/dev/null; else "$LXC" stop --force "$1" >/dev/null; fi
+    if is_pve; then pve_pct_any "$1" stop >/dev/null; else "$LXC" stop --force "$1" >/dev/null; fi
 }
 
 node_restart() {
-    if is_pve; then pve_pct "$1" reboot >/dev/null; else "$LXC" restart "$1" >/dev/null; fi
+    if is_pve; then pve_pct_any "$1" reboot >/dev/null; else "$LXC" restart "$1" >/dev/null; fi
 }
 
 node_delete() {

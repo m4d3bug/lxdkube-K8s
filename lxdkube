@@ -4,6 +4,7 @@
 #   lxdkube incus-init             once per host: Incus, kernel modules, sysctls, bridge, storage pool
 #   lxdkube pve-init               once per PVE host: kernel modules, sysctls, template, bridge/pool check
 #   lxdkube create                 apply the node profile and launch the three controllers
+#   lxdkube create-workers         create the worker CTs and join them to the cluster
 #   lxdkube prepare                the pinned k0s binary in every controller
 #   lxdkube preflight              host + node checks; bootstrap refuses to run otherwise
 #   lxdkube bootstrap              k0s controller #1 -> keepalived VIP -> join controllers -> CNI
@@ -30,6 +31,7 @@ case "$stage" in
         is_pve || die "pve-init requires LXC=\"pve\" (e.g. LXDKUBE_ENV=./cluster.pve.env)"
         exec "$ROOT/host/pve-init.sh" ;;
     create) require_root; exec "$ROOT/host/create-masters.sh" ;;
+    create-workers) require_root; exec "$ROOT/host/create-workers.sh" ;;
     prepare) require_root; exec "$ROOT/host/node-prepare.sh" ;;
     preflight) require_root; exec "$ROOT/host/preflight.sh" ;;
     bootstrap) require_root; exec "$ROOT/host/bootstrap.sh" ;;
