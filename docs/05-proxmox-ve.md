@@ -35,13 +35,16 @@ LXDKUBE_ENV=./cluster.pve.env sudo -E ./lxdkube validate
 4. **Ceph RBD vs local NVMe (`ETCD_FSYNC_MAX_MS`).** Local NVMe meets the 10 ms etcd fsync
    threshold; shared Ceph RBD (`rbd-cinder`) typically measures 60–100 ms P99, so
    `cluster.pve.env` sets `ETCD_FSYNC_MAX_MS="150"` (set `0` for warn-only).
-5. **Multi-host placement without `ha-manager`.** Distributing `PVE_HOSTS` across three nodes
-   provides physical host fault tolerance without `ha-manager` migrating two masters onto one
-   host or failing on host-local `/boot` mounts.
+5. **Multi-host placement without auto-rebalance.** `PVE_HOSTS` are the initial create targets;
+   `PVE_EXTRA_HOSTS` lists additional PVE nodes that `pve-init` and `preflight` prepare as HA
+   relocation targets without changing initial placement. Making every PVE node eligible lets
+   PVE HA recover a failed master on another host; combine it with a negative resource-affinity
+   rule over `ct:301,ct:302,ct:303` so two masters are not placed on the same host.
 6. **Migrating a master between PVE hosts.** With rootfs on shared `rbd-cinder` and no local
    bind mount, an offline `pct migrate <CTID> <target>` (or `pct migrate --restart`) moves the
-   CT without extra config edits. For host-failure relocation, add the CT to PVE HA:
-   `ha-manager add ct:302 --state started --auto-rebalance 0 --failback 0 --max_relocate 2
-   --max_restart 3`, and restrict it with a strict node-affinity rule such as
-   `nodes rack05:2,rack02:1` so two masters are not placed on the same PVE node. Keep the
+   CT without extra config edits. PVE 9.2 still does not implement LXC live migration
+   (`--online` is rejected with `lxc live migration is currently not implemented`). A planned
+   reboot puts HA resources into `freeze` and starts them on the same node when it returns;
+   hard failure/fencing triggers automatic relocation to another eligible node. To move a master
+   before planned maintenance, run `ha-manager relocate <sid> <target>` explicitly. Keep the
    remaining two masters running so etcd retains 2/3 quorum during the move.

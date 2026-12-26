@@ -42,6 +42,7 @@ done
 
 if is_pve; then
     [ "${#PVE_HOSTS[@]}" -eq 3 ] 2>/dev/null || PVE_HOSTS=("local" "local" "local")
+    if [ -z "${PVE_EXTRA_HOSTS+x}" ]; then PVE_EXTRA_HOSTS=(); fi
     [ "${#PVE_CTIDS[@]}" -eq 3 ] 2>/dev/null || die "PVE_CTIDS must list 3 container IDs matching MASTERS"
     for ctid in "${PVE_CTIDS[@]}"; do
         [[ $ctid =~ ^[0-9]+$ ]] || die "PVE_CTIDS entries must be numeric VMIDs, got '$ctid'"
@@ -99,7 +100,7 @@ pve_ctid_of() { echo "${PVE_CTIDS[$(node_index "$1")]}"; }
 
 pve_unique_hosts() {
     local h seen=""
-    for h in "${PVE_HOSTS[@]}"; do
+    for h in "${PVE_HOSTS[@]}" "${PVE_EXTRA_HOSTS[@]}"; do
         case " $seen " in *" $h "*) continue ;; esac
         seen="$seen $h"
         echo "$h"

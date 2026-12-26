@@ -26,6 +26,7 @@ VIP="192.168.99.20"
 NODE_INTERFACE="eth0"
 MASTERS=("kcp1=192.168.99.17" "kcp2=192.168.99.18" "kcp3=192.168.99.19")
 PVE_HOSTS=("local" "192.168.99.32" "192.168.99.33")
+PVE_EXTRA_HOSTS=("192.168.99.35" "192.168.99.36")
 PVE_CTIDS=("301" "302" "303")
 PVE_UNPRIVILEGED="1"
 PVE_DISK_SIZE="24"
@@ -145,7 +146,7 @@ export LXDKUBE_ENV="$lab/cluster.pve.env"
     [ "$(pve_host_of kcp1)" = local ]
     [ "$(pve_host_of kcp2)" = 192.168.99.32 ]
     [ "$(pve_ctid_of kcp3)" = 303 ]
-    [ "$(pve_unique_hosts | wc -l | tr -d ' ')" = 3 ]
+    [ "$(pve_unique_hosts | wc -l | tr -d ' ')" = 5 ]
 
     # Exercise lifecycle calls across all three masters
     for i in 0 1 2; do
