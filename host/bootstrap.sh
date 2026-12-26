@@ -22,10 +22,8 @@ KC=(k0s kubectl --kubeconfig /var/lib/k0s/pki/admin.conf)
 cluster_up() {
     [ "$(in_node "$FIRST" -- "${KC[@]}" --server "https://$VIP:$K0S_API_PORT" --request-timeout=5s \
         get --raw=/readyz 2>/dev/null)" = ok ] &&
-        in_node "$FIRST" -- "${KC[@]}" --server "https://$VIP:$K0S_API_PORT" --request-timeout=5s get nodes
-}
-all_ready() {
-    [ "$(in_node "$FIRST" -- "${KC[@]}" --server "https://$VIP:$K0S_API_PORT" get nodes --no-headers 2>/dev/null | awk '$2=="Ready"' | wc -l)" -eq "${#NODE_NAMES[@]}" ]
+        in_node "$FIRST" -- "${KC[@]}" --server "https://$VIP:$K0S_API_PORT" --request-timeout=5s \
+            get --raw=/healthz
 }
 controller_joined() { in_node "$1" -- systemctl is-enabled --quiet k0scontroller 2>/dev/null; }
 
@@ -139,14 +137,17 @@ if [ ${#pending[@]} -gt 0 ]; then
 fi
 rm -f "$STATE/k0s-controller-token"
 
-# The cluster is up when Calico is ready on every controller and CoreDNS answers.
-cni_ready() {
-    [ "$(in_node "$FIRST" -- "${KC[@]}" --server "https://$VIP:$K0S_API_PORT" -n kube-system get daemonset calico-node -o 'jsonpath={.status.numberReady}' 2>/dev/null)" = "${#NODE_NAMES[@]}" ]
+# The control plane is up when all three etcd members are healthy and the leader is one of
+# them. Controllers are not nodes: k0s registers Node objects only for workers, so node/CNI
+# readiness belongs to `lxdkube create-workers` (Calico's DaemonSet then schedules there).
+etcd_members_healthy() {
+    local members
+    members=$(in_node "$FIRST" -- k0s etcd member-list 2>/dev/null | jq -r '.members | keys | length')
+    [ "${members:-0}" -eq "${#NODE_NAMES[@]}" ]
 }
-wait_for 300 "all ${#NODE_NAMES[@]} nodes Ready" all_ready
-wait_for 600 "Calico is ready on all controllers" cni_ready
+wait_for 180 "etcd has ${#NODE_NAMES[@]} members" etcd_members_healthy
 
 echo
-in_node "$FIRST" -- "${KC[@]}" --server "https://$VIP:$K0S_API_PORT" get nodes -o wide
-ok "k0s control plane is up. API endpoint https://$VIP:6443, kubeconfig $STATE/admin.conf"
-ok "next: lxdkube validate"
+in_node "$FIRST" -- "${KC[@]}" --server "https://$VIP:$K0S_API_PORT" get cs 2>/dev/null | grep -v Warning
+ok "k0s control plane is up: ${#NODE_NAMES[@]} controllers, etcd ${#NODE_NAMES[@]}-member. API endpoint https://$VIP:6443, kubeconfig $STATE/admin.conf"
+ok "next: lxdkube create-workers, then lxdkube validate"

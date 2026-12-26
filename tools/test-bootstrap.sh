@@ -60,18 +60,15 @@ in_node() {
         'sh -c k0s install controller --token-file /etc/lxdkube/controller-token -c /etc/k0s/k0s.yaml --ignore-pre-flight-checks --start')
             grep -q "https://192.168.99.17:9443" "$node/etc/lxdkube/controller-token" || die "join token server was not rewritten to the join API"
             touch "$node/joined" "$node/k0s.yaml" ;;
-        'k0s kubectl --kubeconfig /var/lib/k0s/pki/admin.conf '--server*get\ nodes\ -o\ wide) echo 'kcp1 Ready' ;;
-        'k0s kubectl --kubeconfig /var/lib/k0s/pki/admin.conf '--server*get\ nodes\ --no-headers)
-            [ ! -f outage ] || { echo 'the connection to the server ... was refused'; return 1; }
-            printf '%s Ready\n' kcp1 kcp2 kcp3 ;;
         'k0s kubectl --kubeconfig /var/lib/k0s/pki/admin.conf '--server*get\ --raw=/readyz)
             [ ! -f vip-outage ] || return 1
             echo ok ;;
-        'k0s kubectl --kubeconfig /var/lib/k0s/pki/admin.conf '--server*get\ nodes)
-            if [ -f transient ]; then rm transient; return 1; fi
-            [ ! -f outage ] ;;
-        'k0s kubectl --kubeconfig /var/lib/k0s/pki/admin.conf '--server*calico-node*)
-            echo 3 ;;
+        'k0s kubectl --kubeconfig /var/lib/k0s/pki/admin.conf '--server*get\ --raw=/healthz)
+            echo ok ;;
+        'k0s etcd member-list')
+            if [ -f outage ]; then return 1; fi
+            echo '{"members":{"kcp1":"x","kcp2":"x","kcp3":"x"}}' ;;
+        'k0s kubectl --kubeconfig /var/lib/k0s/pki/admin.conf '*get\ cs) echo 'scheduler Healthy ok' ;;
         *) die "unexpected command on $node: $*" ;;
     esac
 }
@@ -86,7 +83,7 @@ bootstrap
 test "$(grep -c 'k0s install controller -c /etc/k0s/k0s.yaml --ignore-pre-flight-checks --start' calls)" -eq 1
 test "$(grep -c 'sh -c k0s install controller --token-file' calls)" -eq 2
 test "$(grep -c 'sh -c k0s token create --role controller' calls)" -eq 1
-test "$(grep -c "get nodes" calls)" -ge 2
+test "$(grep -c "etcd member-list" calls)" -ge 1
 test -f state/admin.conf
 test ! -e state/k0s-controller-token
 test -f kcp1/joined && test -f kcp2/joined && test -f kcp3/joined
@@ -95,13 +92,13 @@ test -f kcp1/joined && test -f kcp2/joined && test -f kcp3/joined
 : >calls
 bootstrap
 if grep -q 'k0s install controller' calls; then exit 1; fi
-test "$(grep -c "get nodes" calls)" -ge 2
+test "$(grep -c "etcd member-list" calls)" -ge 1
 
 for failure in vip-outage outage; do
     : >calls
     touch "$failure"
     if bootstrap; then exit 1; fi
-    grep -qE "timed out after (300|600)s" log
+    grep -qE "timed out after (180|300|600)s" log
     if grep -Eq 'k0s install controller' calls; then exit 1; fi
     rm "$failure"
 done
