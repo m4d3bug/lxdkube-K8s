@@ -168,16 +168,27 @@ etcd_fsync_p99_ms() {
     echo "${p99:-NaN}"
 }
 
-# k0s sysinfo: the distribution's own pre-flight checks. A failure is a failing check for the
-# real `k0s install controller` too. Needs the k0s binary from `lxdkube prepare`.
+# k0s sysinfo: the distribution's own pre-flight checks. Needs the k0s binary from
+# `lxdkube prepare`. One finding is expected and tolerated in an unprivileged container:
+# k0s detects the cgroup v2 "devices" controller by attaching an eBPF device filter, which
+# a container without CAP_BPF/CAP_SYS_ADMIN cannot do (EPERM, MEMLOCK cannot be raised).
+# k0s install controller is run with --ignore-pre-flight-checks for exactly this reason.
+# Every other error category is a real failure.
 k0s_sysinfo() {
     [ -x /usr/local/bin/k0s ] || { echo "/usr/local/bin/k0s missing: run 'lxdkube prepare'"; return 1; }
-    local out
-    if ! out=$(k0s sysinfo 2>&1 </dev/null); then
-        printf '%s\n' "$out" | tail -n 12
-        return 1
-    fi
-    printf '%s\n' "$out" | grep -E 'WARN|FATA' | tail -n 4 | while read -r l; do warn "$l"; done
+    local out err
+    # k0s sysinfo exits non-zero whenever any finding is not a pass; the JSON report is still
+    # complete, so the exit status is ignored and the categories are judged here.
+    out=$(k0s sysinfo -o json 2>/dev/null) || true
+    [ -n "$out" ] || { echo "k0s sysinfo produced no JSON report"; return 1; }
+    err=$(jq -r --arg ok os.cgroups.devices '
+        [.[] | select(.category == "error")
+         | select((.path | join(".")) != $ok)
+         | "\(.path | join(".")): \(.prop) \(.message)"] | join("; ")' <<<"$out" 2>/dev/null) \
+        || { echo "k0s sysinfo report is not valid JSON"; return 1; }
+    [ -z "$err" ] || { echo "$err"; return 1; }
+    jq -r '.[] | select(.category == "error") | "  tolerated: \( .path | join(".") ) (eBPF probe in an unprivileged container)"' <<<"$out" \
+        | while read -r l; do warn "$l"; done
     return 0
 }
 

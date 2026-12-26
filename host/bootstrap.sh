@@ -16,20 +16,31 @@ chmod 0700 "$STATE"
 
 KC=(k0s kubectl --kubeconfig /var/lib/k0s/pki/admin.conf)
 
-# cluster_up -> the API answers through the VIP and can list nodes.
+# cluster_up -> the API answers /readyz through the keepalived VIP and can list nodes. k0s
+# disables anonymous auth (kubeadm did not), so the probe authenticates with the admin
+# kubeconfig and overrides the server to the VIP.
 cluster_up() {
-    [ "$(curl -sk --max-time 2 "https://$VIP:$K0S_API_PORT/readyz")" = ok ] &&
-        in_node "$FIRST" -- "${KC[@]}" --request-timeout=5s get nodes
+    [ "$(in_node "$FIRST" -- "${KC[@]}" --server "https://$VIP:$K0S_API_PORT" --request-timeout=5s \
+        get --raw=/readyz 2>/dev/null)" = ok ] &&
+        in_node "$FIRST" -- "${KC[@]}" --server "https://$VIP:$K0S_API_PORT" --request-timeout=5s get nodes
 }
 all_ready() {
-    [ "$(in_node "$FIRST" -- "${KC[@]}" get nodes --no-headers 2>/dev/null | awk '$2=="Ready"' | wc -l)" -eq "${#NODE_NAMES[@]}" ]
+    [ "$(in_node "$FIRST" -- "${KC[@]}" --server "https://$VIP:$K0S_API_PORT" get nodes --no-headers 2>/dev/null | awk '$2=="Ready"' | wc -l)" -eq "${#NODE_NAMES[@]}" ]
 }
-controller_joined() { in_node "$1" -- test -f /var/lib/k0s/kubelet.conf; }
+controller_joined() { in_node "$1" -- systemctl is-enabled --quiet k0scontroller 2>/dev/null; }
 
 # render_k0s_yaml NAME IP -> per-controller k0s.yaml: every controller gets the same
 # cluster-wide spec; only api.address and storage.etcd.peerAddress carry the node IP.
+# The API certificate covers the VIP and every controller IP, so kubectl --server <peer>:6443
+# and the VIP both verify.
 render_k0s_yaml() {
-    local name=$1 ip=$2
+    local name=$1 ip=$2 sans other
+    sans="      - $ip
+      - $VIP"
+    for other in "${NODE_IPS[@]}"; do
+        [ "$other" = "$ip" ] || sans="$sans
+      - $other"
+    done
     cat >"$STATE/k0s-$name.yaml" <<EOF
 apiVersion: k0s.k0sproject.io/v1beta1
 kind: ClusterConfig
@@ -42,8 +53,7 @@ spec:
     k0sApiPort: $K0S_API_PORT
     port: 6443
     sans:
-      - $ip
-      - $VIP
+$sans
   konnectivity:
     externalAddress: $VIP
   network:
@@ -79,16 +89,25 @@ else
     for i in "${!NODE_NAMES[@]}"; do
         name=${NODE_NAMES[i]} ip=${NODE_IPS[i]}
         render_k0s_yaml "$name" "$ip"
+        in_node "$name" -- mkdir -p /etc/k0s
         push_file "$name" "$STATE/k0s-$name.yaml" /etc/k0s/k0s.yaml
+        # pct push reports a missing target directory as an error but exits 0: assert the file.
+        in_node "$name" -- test -s /etc/k0s/k0s.yaml || die "k0s.yaml did not land in $name"
     done
     info "starting the first controller on $FIRST (log: $STATE/k0s-$FIRST.log)"
-    in_node "$FIRST" -- k0s install controller -c /etc/k0s/k0s.yaml --start \
+    # --ignore-pre-flight-checks: k0s sysinfo fails on the cgroup v2 devices controller in an
+    # unprivileged container (its eBPF detection needs CAP_BPF); node/preflight.sh has the
+    # same finding whitelisted.
+    in_node "$FIRST" -- sh -c 'k0s install controller -c /etc/k0s/k0s.yaml --ignore-pre-flight-checks --start' \
         >"$STATE/k0s-$FIRST.log" 2>&1 \
         || { tail -n 25 "$STATE/k0s-$FIRST.log" >&2; die "k0s controller failed on $FIRST"; }
 fi
 wait_for 300 "the API serves /readyz through the VIP and $FIRST can list nodes" cluster_up
 
 pull_file "$FIRST" /var/lib/k0s/pki/admin.conf "$STATE/admin.conf"
+# k0s writes localhost:6443 into admin.conf; point the host copy at the VIP.
+sed "s|https://localhost:6443|https://$VIP:6443|" "$STATE/admin.conf" >"$STATE/admin.conf.tmp"
+mv -f "$STATE/admin.conf.tmp" "$STATE/admin.conf"
 chmod 0600 "$STATE/admin.conf"
 
 # 2. Remaining controllers. Join tokens live 1 h by default: a resumed run mints fresh ones.
@@ -104,7 +123,7 @@ if [ ${#pending[@]} -gt 0 ]; then
         name=${NODE_NAMES[i]}
         push_file "$name" "$STATE/k0s-controller-token" /etc/lxdkube/controller-token
         info "joining $name as controller (log: $STATE/k0s-$name.log)"
-        in_node "$name" -- sh -c 'k0s install controller --token-file /etc/lxdkube/controller-token -c /etc/k0s/k0s.yaml --start' \
+        in_node "$name" -- sh -c 'k0s install controller --token-file /etc/lxdkube/controller-token -c /etc/k0s/k0s.yaml --ignore-pre-flight-checks --start' \
             >"$STATE/k0s-$name.log" 2>&1 \
             || { tail -n 25 "$STATE/k0s-$name.log" >&2; die "k0s controller join failed on $name"; }
         ok "$name joined as a controller"
@@ -114,12 +133,12 @@ rm -f "$STATE/k0s-controller-token"
 
 # The cluster is up when Calico is ready on every controller and CoreDNS answers.
 cni_ready() {
-    [ "$(in_node "$FIRST" -- "${KC[@]}" -n kube-system get daemonset calico-node -o 'jsonpath={.status.numberReady}' 2>/dev/null)" = "${#NODE_NAMES[@]}" ]
+    [ "$(in_node "$FIRST" -- "${KC[@]}" --server "https://$VIP:$K0S_API_PORT" -n kube-system get daemonset calico-node -o 'jsonpath={.status.numberReady}' 2>/dev/null)" = "${#NODE_NAMES[@]}" ]
 }
 wait_for 300 "all ${#NODE_NAMES[@]} nodes Ready" all_ready
 wait_for 600 "Calico is ready on all controllers" cni_ready
 
 echo
-in_node "$FIRST" -- "${KC[@]}" get nodes -o wide
+in_node "$FIRST" -- "${KC[@]}" --server "https://$VIP:$K0S_API_PORT" get nodes -o wide
 ok "k0s control plane is up. API endpoint https://$VIP:6443, kubeconfig $STATE/admin.conf"
 ok "next: lxdkube validate"

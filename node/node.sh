@@ -10,9 +10,10 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "${LXDKUBE_NODE_ENV:?}"
 require_root
 
-# K0S_VERSION arrives from the env file the host pushes; strip a possible v prefix.
+# K0S_VERSION arrives from the env file the host pushes; strip a possible v prefix. Release
+# tags and file names carry the v; the URL-encoded '+' separates the k0s build suffix.
 K0S_VERSION=${K0S_VERSION#v}
-K0S_URL="https://github.com/k0sproject/k0s/releases/download/${K0S_VERSION//+/\%2B}/k0s-${K0S_VERSION}-amd64"
+K0S_URL="https://github.com/k0sproject/k0s/releases/download/v${K0S_VERSION/+/%2B}/k0s-v${K0S_VERSION/+/%2B}-amd64"
 
 prepare() {
     export DEBIAN_FRONTEND=noninteractive

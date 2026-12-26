@@ -34,10 +34,8 @@ running() { :; }
 push_node_tree() { :; }
 pull_file() { touch "$3"; }
 sleep() { SECONDS=$((SECONDS + 60)); }
-curl() {
-    [ ! -f vip-outage ] || return 28
-    echo ok
-}
+# The VIP-outage gate: with vip-outage present the API probe answers empty (like an
+# unreachable API). The generic outage file makes the API fail to answer like an outage.
 push_file() {
     echo "push_file $1 $3" >>calls
     mkdir -p "$(dirname "$1$3")"
@@ -50,17 +48,24 @@ in_node() {
     case "$*" in
         'test -f /var/lib/k0s/kubelet.conf') test -f "$node/joined" ;;
         'test -f /etc/k0s/k0s.yaml') test -f "$node/k0s.yaml" ;;
-        'k0s install controller -c /etc/k0s/k0s.yaml --start') touch "$node/joined" "$node/k0s.yaml" ;;
+        'test -s /etc/k0s/k0s.yaml') test -s "$node/etc/k0s/k0s.yaml" ;;
+        'mkdir -p '*) mkdir -p "$node$3" ;;
+        'systemctl is-enabled --quiet k0scontroller') test -f "$node/joined" ;;
+        'sh -c k0s install controller -c /etc/k0s/k0s.yaml --ignore-pre-flight-checks --start') touch "$node/joined" "$node/k0s.yaml" ;;
         'sh -c k0s token create --role controller --expiry 1h') echo controller-token ;;
-        'sh -c k0s install controller --token-file /etc/lxdkube/controller-token -c /etc/k0s/k0s.yaml --start')
+        'sh -c k0s install controller --token-file /etc/lxdkube/controller-token -c /etc/k0s/k0s.yaml --ignore-pre-flight-checks --start')
             touch "$node/joined" "$node/k0s.yaml" ;;
-        'k0s kubectl --kubeconfig /var/lib/k0s/pki/admin.conf '*get\ nodes\ -o\ wide) echo 'kcp1 Ready' ;;
-        'k0s kubectl --kubeconfig /var/lib/k0s/pki/admin.conf '*get\ nodes\ --no-headers)
+        'k0s kubectl --kubeconfig /var/lib/k0s/pki/admin.conf '--server*get\ nodes\ -o\ wide) echo 'kcp1 Ready' ;;
+        'k0s kubectl --kubeconfig /var/lib/k0s/pki/admin.conf '--server*get\ nodes\ --no-headers)
+            [ ! -f outage ] || { echo 'the connection to the server ... was refused'; return 1; }
             printf '%s Ready\n' kcp1 kcp2 kcp3 ;;
-        'k0s kubectl --kubeconfig /var/lib/k0s/pki/admin.conf '*get\ nodes)
+        'k0s kubectl --kubeconfig /var/lib/k0s/pki/admin.conf '--server*get\ --raw=/readyz)
+            [ ! -f vip-outage ] || return 1
+            echo ok ;;
+        'k0s kubectl --kubeconfig /var/lib/k0s/pki/admin.conf '--server*get\ nodes)
             if [ -f transient ]; then rm transient; return 1; fi
             [ ! -f outage ] ;;
-        'k0s kubectl --kubeconfig /var/lib/k0s/pki/admin.conf '*calico-node*)
+        'k0s kubectl --kubeconfig /var/lib/k0s/pki/admin.conf '--server*calico-node*)
             echo 3 ;;
         *) die "unexpected command on $node: $*" ;;
     esac
@@ -73,10 +78,10 @@ bootstrap() { bash host/bootstrap.sh >log 2>&1; }
 
 # Interrupted first-controller runs: the failures are reported and nothing is left half-written.
 bootstrap
-test "$(grep -c 'k0s install controller -c /etc/k0s/k0s.yaml --start' calls)" -eq 1
+test "$(grep -c 'k0s install controller -c /etc/k0s/k0s.yaml --ignore-pre-flight-checks --start' calls)" -eq 1
 test "$(grep -c 'sh -c k0s install controller --token-file' calls)" -eq 2
 test "$(grep -c 'sh -c k0s token create --role controller' calls)" -eq 1
-test "$(grep -c 'get nodes' calls)" -ge 2
+test "$(grep -c "get nodes" calls)" -ge 2
 test -f state/admin.conf
 test ! -e state/k0s-controller-token
 test -f kcp1/joined && test -f kcp2/joined && test -f kcp3/joined
@@ -85,13 +90,13 @@ test -f kcp1/joined && test -f kcp2/joined && test -f kcp3/joined
 : >calls
 bootstrap
 if grep -q 'k0s install controller' calls; then exit 1; fi
-test "$(grep -c 'get nodes' calls)" -ge 2
+test "$(grep -c "get nodes" calls)" -ge 2
 
 for failure in vip-outage outage; do
     : >calls
     touch "$failure"
     if bootstrap; then exit 1; fi
-    grep -q 'timed out after 300s' log
+    grep -qE "timed out after (300|600)s" log
     if grep -Eq 'k0s install controller' calls; then exit 1; fi
     rm "$failure"
 done

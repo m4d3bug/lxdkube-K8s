@@ -6,13 +6,14 @@ WATCH_PID=
 WATCH_LOG=$STATE/validate-vip.log
 
 # kctl [--] ARGS... -> kubectl with the admin kubeconfig, on the first controller that answers.
-# The kubeconfig points at the VIP, so every call goes through the keepalived VIP.
+# k0s writes localhost:6443 into admin.conf, so --server forces every call through the VIP.
 kctl() {
     local name
     [ "${1:-}" != -- ] || shift
     for name in "${NODE_NAMES[@]}"; do
         if running "$name"; then
-            in_node "$name" -- k0s kubectl --kubeconfig /var/lib/k0s/pki/admin.conf --request-timeout=5s "$@" && return 0
+            in_node "$name" -- k0s kubectl --kubeconfig /var/lib/k0s/pki/admin.conf \
+                --server "https://$VIP:6443" --request-timeout=5s "$@" && return 0
         fi
     done
     return 1
@@ -59,7 +60,17 @@ raft_leader_is() { [ -n "$(member_id "$1")" ] && [ "$(etcd_leader "$1")" = "$(me
 # leader_name LEADER_ID -> name of the member with that ID
 leader_name() { { etcd_any member list -w json 2>/dev/null || true; } | etcd_json | jq -r --arg id "$1" '(.members // [])[] | select(.ID == $id) | .name'; }
 
-vip_ok() { [ "$(curl -sk --max-time 2 "https://$VIP:6443/readyz")" = ok ]; }
+# vip_ok -> the API answers /readyz through the VIP. k0s disables anonymous auth, so the probe
+# authenticates with a controller's admin.conf (server overridden to the VIP).
+vip_ok() {
+    local name
+    for name in "${NODE_NAMES[@]}"; do
+        running "$name" || continue
+        [ "$(in_node "$name" -- k0s kubectl --kubeconfig /var/lib/k0s/pki/admin.conf \
+            --server "https://$VIP:6443" --request-timeout=2s get --raw=/readyz 2>/dev/null)" = ok ] && return 0
+    done
+    return 1
+}
 
 # vip_left NAME -> the VIP is on exactly one controller, not on NAME, and answers there. After
 # the VRRP hold timer expires, the backup takes over, and
