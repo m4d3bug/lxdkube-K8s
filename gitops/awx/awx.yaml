@@ -9,6 +9,7 @@ spec:
     - hostname: awx.lxdkube.m4d3bug.com
   postgres_storage_class: local-path
   projects_persistence: true
+  projects_storage_access_mode: ReadWriteOnce
   projects_storage_class: local-path
   projects_storage_size: 5Gi
   service_type: ClusterIP
