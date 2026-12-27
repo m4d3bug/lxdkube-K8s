@@ -26,12 +26,16 @@ prepare() {
 
     # The pinned k0s binary, checksum-verified. k0s ships its own containerd, runc, kubelet,
     # kube-proxy, CNI plugins, konnectivity and keepalived: nothing else to install or hold.
-    info "downloading k0s $K0S_VERSION"
-    curl -fsSL --retry 5 -o /usr/local/bin/k0s.download "$K0S_URL"
-    echo "$K0S_SHA256  /usr/local/bin/k0s.download" | sha256sum -c - >/dev/null \
-        || die "checksum mismatch for k0s $K0S_VERSION"
-    install -m 0755 /usr/local/bin/k0s.download /usr/local/bin/k0s
-    rm -f /usr/local/bin/k0s.download
+    if [ -x /usr/local/bin/k0s ] && echo "$K0S_SHA256  /usr/local/bin/k0s" | sha256sum -c - >/dev/null 2>&1; then
+        ok "$NODE_NAME: pinned k0s $K0S_VERSION already installed"
+    else
+        info "downloading k0s $K0S_VERSION"
+        curl -fsSL --retry 5 -o /usr/local/bin/k0s.download "$K0S_URL"
+        echo "$K0S_SHA256  /usr/local/bin/k0s.download" | sha256sum -c - >/dev/null \
+            || die "checksum mismatch for k0s $K0S_VERSION"
+        install -m 0755 /usr/local/bin/k0s.download /usr/local/bin/k0s
+        rm -f /usr/local/bin/k0s.download
+    fi
     ln -sf /usr/local/bin/k0s /usr/bin/k0s 2>/dev/null || true
 
     install -m 0644 "$HERE/sysctl-99-kubernetes.conf" /etc/sysctl.d/99-kubernetes.conf
