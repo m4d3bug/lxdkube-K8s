@@ -22,6 +22,7 @@ grafana:
     storageClassName: local-path
   service:
     type: LoadBalancer
+    loadBalancerIP: 192.168.99.24
     annotations:
       metallb.io/loadBalancerIP: 192.168.99.24
 prometheus:

@@ -62,6 +62,12 @@ gitlab:
   gitlab-shell:
     service:
       type: LoadBalancer
+      loadBalancerIP: 192.168.99.25
+# Argo CD runs Helm hooks via upgrade --install. On a fresh cluster the chart's
+# pre-upgrade check has no chart-info ConfigMap and fails, so the initial GitOps
+# install disables that hook. Database migrations remain enabled.
+upgradeCheck:
+  enabled: false
 
 postgresql:
   install: true
