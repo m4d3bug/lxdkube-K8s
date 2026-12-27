@@ -20,10 +20,14 @@ info() { printf '[..] %s\n' "$*" >&2; }
 ok() { printf '[ok] %s\n' "$*" >&2; }
 
 restore_secret() {
-    local file=$1 namespace=$2 name=$3 doc
+    local file=$1 namespace=$2 name=$3 json doc
     [ -n "$file" ] && [ -f "$file" ] || return 0
-    doc=$(jq -c --arg n "$name" '.items[]? | select(.metadata.name == $n)
-        | {apiVersion: "v1", kind: "Secret", metadata: {name: $n}, data: .data}' "$file")
+    # kubectl converts a YAML export to JSON; jq strips UID/resourceVersion and selects
+    # only the requested Secret from either a List or a single-object document.
+    json=$("${KC[@]}" apply --dry-run=client -f "$file" -o json 2>/dev/null)
+    doc=$(printf '%s\n' "$json" | jq -c --arg n "$name" 'if .kind == "List" then .items[] else . end
+        | select(.metadata.name == $n)
+        | {apiVersion: "v1", kind: "Secret", metadata: {name: $n}, data: .data, type: (.type // "Opaque")}')
     [ -n "$doc" ] || return 0
     printf '%s\n' "$doc" | "${KC[@]}" -n "$namespace" apply -f - >/dev/null
     ok "restored secret $namespace/$name"
