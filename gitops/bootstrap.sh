@@ -31,7 +31,8 @@ restore_secret() {
 
 info "installing Argo CD v3.6.7"
 "${KC[@]}" create namespace argocd --dry-run=client -o yaml | "${KC[@]}" apply -f - >/dev/null
-"${KC[@]}" -n argocd apply -f https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.7/manifests/install.yaml >/dev/null
+"${KC[@]}" -n argocd apply --server-side --force-conflicts \
+    -f https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.7/manifests/install.yaml >/dev/null
 "${KC[@]}" -n argocd rollout status deployment/argocd-server --timeout=300s >/dev/null
 
 restore_secret "${ARGOCD_ADMIN_SECRET_FILE:-}" argocd argocd-initial-admin-secret
