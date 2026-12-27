@@ -8,9 +8,9 @@ metadata:
 spec:
   project: default
   source:
-    repoURL: https://github.com/ansible/awx-operator.git
-    targetRevision: 2.19.1
-    path: config/default
+    repoURL: https://github.com/m4d3bug/lxdkube-K8s.git
+    targetRevision: pve-k0s
+    path: gitops/awx-operator
   destination:
     server: https://kubernetes.default.svc
     namespace: awx
