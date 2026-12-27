@@ -15,8 +15,10 @@ spec:
     server: https://kubernetes.default.svc
     namespace: ingress-nginx
   syncPolicy:
+    # The upstream admission Jobs use ttlSecondsAfterFinished=0. Self-heal would
+    # recreate them forever after their normal cleanup; Git changes still sync.
     automated:
       prune: true
-      selfHeal: true
+      selfHeal: false
     syncOptions:
       - CreateNamespace=true
