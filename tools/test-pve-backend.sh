@@ -83,7 +83,7 @@ case "\$sub" in
         echo running >"$lab/ct/\$ctid/status"
         ;;
     destroy)
-        ctid=\${!#}
+        ctid=\$1
         rm -rf "$lab/ct/\$ctid"
         ;;
     push|pull)
@@ -177,5 +177,5 @@ grep -q 'pct exec 302 -- hostname' "$lab/calls"
 grep -q 'pct start 301' "$lab/calls"
 grep -q 'pct shutdown 302' "$lab/calls"
 grep -q 'pct reboot 303' "$lab/calls"
-grep -q 'pct destroy --purge 303' "$lab/calls"
+grep -q 'pct destroy 303 --purge' "$lab/calls"
 echo 'pve backend tests passed'

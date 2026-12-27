@@ -384,8 +384,10 @@ node_restart() {
 
 node_delete() {
     if is_pve; then
-        if running "$1"; then pve_pct_any "$1" stop >/dev/null; fi
-        pve_pct_any "$1" destroy --purge >/dev/null
+        local host ctid
+        read -r host ctid <<<"$(node_location "$1")"
+        if running "$1"; then host_run "$host" pct stop "$ctid" >/dev/null; fi
+        host_run "$host" pct destroy "$ctid" --purge >/dev/null
     else
         "$LXC" delete --force "$1"
     fi
