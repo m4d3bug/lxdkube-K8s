@@ -1,0 +1,38 @@
+# kube-prometheus-stack. Grafana is exposed at 192.168.99.24; its admin password is
+# read from the out-of-band monitoring/grafana-admin Secret created by bootstrap.sh.
+alertmanager:
+  alertmanagerSpec:
+    storage:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: local-path
+          accessModes:
+            - ReadWriteOnce
+          resources:
+            requests:
+              storage: 2Gi
+grafana:
+  admin:
+    existingSecret: grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
+  persistence:
+    enabled: true
+    size: 5Gi
+    storageClassName: local-path
+  service:
+    type: LoadBalancer
+    annotations:
+      metallb.io/loadBalancerIP: 192.168.99.24
+prometheus:
+  prometheusSpec:
+    retention: 15d
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: local-path
+          accessModes:
+            - ReadWriteOnce
+          resources:
+            requests:
+              storage: 20Gi

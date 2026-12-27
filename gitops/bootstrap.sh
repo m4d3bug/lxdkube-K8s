@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Cold-start Argo CD and the lxdkube-core app-of-apps.
+# Run on a controller (k0s kubectl) or any host with cluster-admin kubectl.
+# Optional secret inputs, exported before a rebuild:
+#   ARGOCD_ADMIN_SECRET_FILE=/path/argocd-initial-admin-secret.yaml
+#   GITLAB_SECRETS_FILE=/path/gitlab-secrets.yaml
+set -euo pipefail
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+if command -v kubectl >/dev/null 2>&1; then
+    KC=(kubectl)
+elif command -v k0s >/dev/null 2>&1; then
+    KC=(k0s kubectl --kubeconfig /var/lib/k0s/pki/admin.conf)
+else
+    echo "kubectl or k0s kubectl is required" >&2
+    exit 1
+fi
+command -v jq >/dev/null 2>&1 || { echo "jq is required" >&2; exit 1; }
+
+info() { printf '[..] %s\n' "$*" >&2; }
+ok() { printf '[ok] %s\n' "$*" >&2; }
+
+restore_secret() {
+    local file=$1 namespace=$2 name=$3 doc
+    [ -n "$file" ] && [ -f "$file" ] || return 0
+    doc=$(jq -c --arg n "$name" '.items[]? | select(.metadata.name == $n)
+        | {apiVersion: "v1", kind: "Secret", metadata: {name: $n}, data: .data}' "$file")
+    [ -n "$doc" ] || return 0
+    printf '%s\n' "$doc" | "${KC[@]}" -n "$namespace" apply -f - >/dev/null
+    ok "restored secret $namespace/$name"
+}
+
+info "installing Argo CD v3.6.7"
+"${KC[@]}" create namespace argocd --dry-run=client -o yaml | "${KC[@]}" apply -f - >/dev/null
+"${KC[@]}" -n argocd apply -f https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.7/manifests/install.yaml >/dev/null
+"${KC[@]}" -n argocd rollout status deployment/argocd-server --timeout=300s >/dev/null
+
+restore_secret "${ARGOCD_ADMIN_SECRET_FILE:-}" argocd argocd-initial-admin-secret
+
+for ns in gitlab monitoring; do
+    "${KC[@]}" create namespace "$ns" --dry-run=client -o yaml | "${KC[@]}" apply -f - >/dev/null
+done
+for name in gitlab-object-storage gitlab-registry-storage gitlab-gitlab-initial-root-password \
+    gitlab-postgresql-password gitlab-redis-secret; do
+    restore_secret "${GITLAB_SECRETS_FILE:-}" gitlab "$name"
+done
+for name in gitlab-object-storage gitlab-registry-storage; do
+    "${KC[@]}" -n gitlab get secret "$name" >/dev/null 2>&1 \
+        || { echo "missing gitlab/$name; set GITLAB_SECRETS_FILE before bootstrap" >&2; exit 1; }
+done
+
+CREDENTIAL_FILE=${CREDENTIAL_FILE:-/var/lib/lxdkube/gitops-credentials}
+if ! "${KC[@]}" -n monitoring get secret grafana-admin >/dev/null 2>&1; then
+    command -v openssl >/dev/null 2>&1 || { echo "openssl is required" >&2; exit 1; }
+    password=$(openssl rand -base64 24 | tr -d '\n')
+    "${KC[@]}" -n monitoring create secret generic grafana-admin \
+        --from-literal=admin-user=admin --from-literal="admin-password=$password" >/dev/null
+    install -m 0700 -d "$(dirname "$CREDENTIAL_FILE")" 2>/dev/null || mkdir -p "$(dirname "$CREDENTIAL_FILE")"
+    printf 'grafana admin password: %s\n' "$password" >>"$CREDENTIAL_FILE"
+    chmod 0600 "$CREDENTIAL_FILE"
+    ok "created monitoring/grafana-admin; credentials saved to $CREDENTIAL_FILE"
+fi
+
+info "installing the lxdkube-core app-of-apps"
+"${KC[@]}" apply -f "$ROOT/gitops/root-application.yaml"
+ok "Argo CD is reconciling core applications from $ROOT/gitops/applications"
+"${KC[@]}" -n argocd get applications

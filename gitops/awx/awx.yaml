@@ -1,0 +1,14 @@
+apiVersion: awx.ansible.com/v1beta1
+kind: AWX
+metadata:
+  name: awx
+spec:
+  ingress_type: ingress
+  ingress_class_name: nginx
+  ingress_hosts:
+    - hostname: awx.lxdkube.m4d3bug.com
+  postgres_storage_class: local-path
+  projects_persistence: true
+  projects_storage_class: local-path
+  projects_storage_size: 5Gi
+  service_type: ClusterIP

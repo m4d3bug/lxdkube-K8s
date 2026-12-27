@@ -384,8 +384,8 @@ node_restart() {
 
 node_delete() {
     if is_pve; then
-        if running "$1"; then pve_pct "$1" stop >/dev/null; fi
-        pve_pct "$1" destroy --purge >/dev/null
+        if running "$1"; then pve_pct_any "$1" stop >/dev/null; fi
+        pve_pct_any "$1" destroy --purge >/dev/null
     else
         "$LXC" delete --force "$1"
     fi

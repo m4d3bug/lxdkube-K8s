@@ -89,8 +89,9 @@ IGNORE_PREFLIGHT_ERRORS=$IGNORE_PREFLIGHT_ERRORS
 MASTER_STOP_TIMEOUT=$MASTER_STOP_TIMEOUT
 ETCD_FSYNC_MAX_MS=$ETCD_FSYNC_MAX_MS
 EOF
-    push_file "$name" "$STATE/node-$name.env" /etc/lxdkube/node.env
     in_node "$name" -- mkdir -p /etc/lxdkube /opt/lxdkube
+    push_file "$name" "$STATE/node-$name.env" /etc/lxdkube/node.env
+    in_node "$name" -- test -s /etc/lxdkube/node.env || die "node.env did not land in $name"
     if is_pve; then
         whost="$host"
         wctid="$ctid"
@@ -102,7 +103,8 @@ EOF
     else
         tar -C "$ROOT" -cf - node lib/common.sh | "$LXC" exec "$name" -- tar -C /opt/lxdkube -xf - --strip-components=1
     fi
-    in_node "$name" -- env LXDKUBE_NODE_ENV=/etc/lxdkube/node.env bash /opt/lxdkube/node.sh prepare \        >"$STATE/prepare-$name.log" 2>&1 \
+    in_node "$name" -- env LXDKUBE_NODE_ENV=/etc/lxdkube/node.env bash /opt/lxdkube/node.sh prepare \
+        >"$STATE/prepare-$name.log" 2>&1 \
         || { tail -n 15 "$STATE/prepare-$name.log" >&2; die "worker prepare failed on $name"; }
 
     # k0s's placeholder containerd.toml has no LXC deltas: pod sandboxes die with
