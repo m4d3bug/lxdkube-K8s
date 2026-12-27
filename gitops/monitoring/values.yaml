@@ -3,6 +3,8 @@
 # certgen admission Jobs and Argo CD self-heal otherwise rotate/revert the webhook CA
 # continuously and block Prometheus/Alertmanager reconciliation in this homelab.
 prometheusOperator:
+  tls:
+    enabled: false
   admissionWebhooks:
     enabled: false
 alertmanager:
