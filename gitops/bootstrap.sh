@@ -44,8 +44,7 @@ restore_secret "${ARGOCD_ADMIN_SECRET_FILE:-}" argocd argocd-initial-admin-secre
 for ns in gitlab monitoring; do
     "${KC[@]}" create namespace "$ns" --dry-run=client -o yaml | "${KC[@]}" apply -f - >/dev/null
 done
-for name in gitlab-object-storage gitlab-registry-storage gitlab-gitlab-initial-root-password \
-    gitlab-postgresql-password gitlab-redis-secret; do
+for name in gitlab-object-storage gitlab-registry-storage gitlab-gitlab-initial-root-password; do
     restore_secret "${GITLAB_SECRETS_FILE:-}" gitlab "$name"
 done
 for name in gitlab-object-storage gitlab-registry-storage; do
