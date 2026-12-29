@@ -3,6 +3,8 @@ kind: GrafanaDatasource
 metadata:
   name: prometheus
   namespace: monitoring
+  annotations:
+    grafana.integreatly.org/resyncPeriod: 30s
 spec:
   instanceSelector:
     matchLabels:
