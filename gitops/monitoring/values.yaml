@@ -27,6 +27,11 @@ grafana:
     enabled: true
     size: 5Gi
     storageClassName: local-path
+  ingress:
+    enabled: true
+    ingressClassName: nginx
+    hosts:
+      - grafana.apps.lxc-k0s.m4d3bug.com
   service:
     type: LoadBalancer
     loadBalancerIP: 192.168.99.24
