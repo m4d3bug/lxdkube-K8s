@@ -11,7 +11,7 @@
 | local-path | this repository + Rancher v0.0.39 | Dynamic PVCs under `/opt/local-path-provisioner` on each worker's 200 GiB RBD disk |
 | metallb + metallb-config | MetalLB v0.16.2 + this repository | L2 service addresses `.21`, `.24`, `.25` |
 | ingress-nginx | ingress-nginx controller v1.15.1 | HTTP ingress at `192.168.99.21` |
-| monitoring | kube-prometheus-stack 96.11.0 + `monitoring/values.yaml` | Prometheus, Alertmanager and Grafana |
+| monitoring | kube-prometheus-stack 96.11.0 + `monitoring/values.yaml` | Prometheus and Alertmanager |
 | gitlab | GitLab chart 9.11.17 + `gitlab/values.yaml` | GitLab CE, Gitaly, PostgreSQL, Redis and Registry |
 | awx-operator + awx | awx-operator 2.19.1 + `awx/awx.yaml` | AWX and its PostgreSQL/projects PVCs |
 | openshift-console | this repository | OKD web console with a long-lived SA token |
@@ -19,6 +19,7 @@
 | olm-crds + olm | OLM v0.46.0 | Operator Lifecycle Manager, packageserver, and `operatorhubio-catalog` |
 | olm-catalogs | this repository | Extensible directory for additional OLM `CatalogSource` manifests |
 | cert-manager | OLM (`operatorhubio-catalog`, `stable`) | Certificate management Operator installed in `operators` |
+| grafana-operator + grafana | OLM (`operatorhubio-catalog`, `v5`) + `grafana/` | Grafana and Prometheus datasource managed via CRs (`.24` + Ingress) |
 
 Edit values or manifests, commit and push to `pve-k0s`. Do not hand-edit live objects that Argo
 CD owns; its automated self-heal will revert them.

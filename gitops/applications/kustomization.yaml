@@ -16,3 +16,5 @@ resources:
   - olm.yaml
   - olm-catalogs.yaml
   - cert-manager.yaml
+  - grafana-operator.yaml
+  - grafana.yaml

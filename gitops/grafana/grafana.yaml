@@ -1,0 +1,77 @@
+apiVersion: grafana.integreatly.org/v1beta1
+kind: Grafana
+metadata:
+  name: grafana
+  namespace: monitoring
+  labels:
+    dashboards: grafana
+spec:
+  disableDefaultAdminSecret: true
+  config:
+    log:
+      mode: console
+    auth:
+      disable_login_form: "false"
+  persistentVolumeClaim:
+    spec:
+      accessModes:
+        - ReadWriteOnce
+      storageClassName: local-path
+      resources:
+        requests:
+          storage: 5Gi
+  deployment:
+    spec:
+      strategy:
+        type: Recreate
+      template:
+        spec:
+          securityContext:
+            fsGroup: 10001
+          containers:
+            - name: grafana
+              env:
+                - name: GF_SECURITY_ADMIN_USER
+                  valueFrom:
+                    secretKeyRef:
+                      name: grafana-admin
+                      key: admin-user
+                - name: GF_SECURITY_ADMIN_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: grafana-admin
+                      key: admin-password
+          volumes:
+            - name: grafana-data
+              persistentVolumeClaim:
+                claimName: grafana-pvc
+  service:
+    metadata:
+      annotations:
+        metallb.io/loadBalancerIP: 192.168.99.24
+    spec:
+      type: LoadBalancer
+      loadBalancerIP: 192.168.99.24
+      ports:
+        - name: grafana
+          port: 3000
+          protocol: TCP
+          targetPort: grafana-http
+        - name: http
+          port: 80
+          protocol: TCP
+          targetPort: grafana-http
+  ingress:
+    spec:
+      ingressClassName: nginx
+      rules:
+        - host: grafana.apps.lxc-k0s.m4d3bug.com
+          http:
+            paths:
+              - path: /
+                pathType: Prefix
+                backend:
+                  service:
+                    name: grafana-service
+                    port:
+                      number: 3000
