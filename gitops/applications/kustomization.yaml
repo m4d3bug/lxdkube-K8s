@@ -12,3 +12,7 @@ resources:
   - gitlab.yaml
   - openshift-console.yaml
   - cloudflared.yaml
+  - olm-crds.yaml
+  - olm.yaml
+  - olm-catalogs.yaml
+  - cert-manager.yaml

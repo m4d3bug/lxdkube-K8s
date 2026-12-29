@@ -16,6 +16,9 @@
 | awx-operator + awx | awx-operator 2.19.1 + `awx/awx.yaml` | AWX and its PostgreSQL/projects PVCs |
 | openshift-console | this repository | OKD web console with a long-lived SA token |
 | cloudflared | this repository | Cloudflare Tunnel connectors for `*.apps.lxc-k0s.m4d3bug.com` |
+| olm-crds + olm | OLM v0.46.0 | Operator Lifecycle Manager, packageserver, and `operatorhubio-catalog` |
+| olm-catalogs | this repository | Extensible directory for additional OLM `CatalogSource` manifests |
+| cert-manager | OLM (`operatorhubio-catalog`, `stable`) | Certificate management Operator installed in `operators` |
 
 Edit values or manifests, commit and push to `pve-k0s`. Do not hand-edit live objects that Argo
 CD owns; its automated self-heal will revert them.
