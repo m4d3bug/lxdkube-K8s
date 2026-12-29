@@ -19,6 +19,7 @@ spec:
       containers:
         - name: console
           image: quay.io/openshift/origin-console@sha256:13cc82d654ad8e7db7d723b978890e11dfc21302e84865e7d229a9ce7ba5f3f5
+          command: ["/usr/bin/bridge"]
           args:
             - --listen=http://0.0.0.0:9000
             - --base-address=https://console-openshift-console.apps.lxc-k0s.m4d3bug.com
