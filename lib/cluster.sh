@@ -2,7 +2,7 @@
 # shellcheck shell=bash
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-ENV_FILE=${LXDKUBE_ENV:-$ROOT/cluster.env}
+ENV_FILE=${LXC_K0S_ENV:-$ROOT/cluster.env}
 [ -f "$ENV_FILE" ] || die "parameters file not found: $ENV_FILE"
 
 # shellcheck source=../cluster.env disable=SC1091
@@ -19,7 +19,9 @@ ENV_FILE=${LXDKUBE_ENV:-$ROOT/cluster.env}
 # CALICO_VERSION, CALICO_MANIFEST_SHA256) apply to the kubeadm backend on the main branch only.
 : "${K0S_VERSION:?}" "${K0S_SHA256:?}"
 [[ $K0S_SHA256 =~ ^[0-9a-f]{64}$ ]] || die "K0S_SHA256 must be a 64-char SHA-256, got '$K0S_SHA256'"
-: "${K0S_VRRP_PASS:=lxdkube}" "${K0S_VRRP_ID:=51}"
+: "${K0S_VRRP_PASS:=lxck0s}" "${K0S_VRRP_ID:=51}"
+: "${CLUSTER_NAME:=lxc-k0s}" "${BASE_DOMAIN:=m4d3bug.com}"
+: "${API_DOMAIN:=api.lxc-k0s.m4d3bug.com}" "${API_INT_DOMAIN:=api-int.lxc-k0s.m4d3bug.com}" "${APPS_DOMAIN:=apps.lxc-k0s.m4d3bug.com}"
 [[ $K0S_VRRP_PASS =~ ^[0-9A-Za-z]{1,8}$ ]] || die "K0S_VRRP_PASS must be 1-8 alphanumerics (keepalived auth_pass), got '$K0S_VRRP_PASS'"
 [[ $K0S_VRRP_ID =~ ^[0-9]+$ ]] && [ "$K0S_VRRP_ID" -ge 1 ] && [ "$K0S_VRRP_ID" -le 255 ] \
     || die "K0S_VRRP_ID must be 1-255, got '$K0S_VRRP_ID'"
@@ -78,10 +80,10 @@ done
 # FIRST is the node the bootstrap starts from (read by the stage scripts).
 # shellcheck disable=SC2034
 FIRST=${NODE_NAMES[0]}
-STATE=/var/lib/lxdkube   # host-side state: logs, admin.conf, bootstrap secrets
+STATE=/var/lib/lxc-k0s   # host-side state: logs, admin.conf, bootstrap secrets
 
 # HOST_MODULES: the kernel modules of host/k8s-modules.conf, on one line. Read by the host
-# preflight and by `lxdkube validate`.
+# preflight and by `lxc-k0s validate`.
 # shellcheck disable=SC2034
 HOST_MODULES=$(sed -e 's/#.*//' "$ROOT/host/k8s-modules.conf" | tr -s '[:space:]' ' ')
 
@@ -227,7 +229,7 @@ push_file() {
         if [ "$host" = local ]; then
             pct push "$ctid" "$src" "$dst" >/dev/null 2>&1 || die "failed to push $src into $name:$dst"
         else
-            tmp="/tmp/.lxdkube-push-${ctid}-$$"
+            tmp="/tmp/.lxc-k0s-push-${ctid}-$$"
             if ! (scp -q "$src" "root@$host:$tmp" >/dev/null 2>&1 \
                 && ssh -o BatchMode=yes "root@$host" "pct push $ctid $(printf '%q' "$tmp") $(printf '%q' "$dst") && rm -f $(printf '%q' "$tmp")" >/dev/null 2>&1); then
                 die "failed to push $src into $name:$dst"
@@ -246,7 +248,7 @@ pull_file() {
         if [ "$host" = local ]; then
             pct pull "$ctid" "$src" "$dst" >/dev/null 2>&1 || die "failed to pull $name:$src"
         else
-            tmp="/tmp/.lxdkube-pull-${ctid}-$$"
+            tmp="/tmp/.lxc-k0s-pull-${ctid}-$$"
             if ! (ssh -o BatchMode=yes "root@$host" "pct pull $ctid $(printf '%q' "$src") $(printf '%q' "$tmp")" >/dev/null 2>&1 \
                 && scp -q "root@$host:$tmp" "$dst" >/dev/null 2>&1 \
                 && ssh -o BatchMode=yes "root@$host" "rm -f $(printf '%q' "$tmp")" >/dev/null 2>&1); then
@@ -261,7 +263,7 @@ pull_file() {
 # push_node_tree NAME IP -> put node/ + lib/common.sh and the per-node environment in place.
 push_node_tree() {
     local name=$1 ip=$2
-    in_node "$name" -- mkdir -p /etc/lxdkube /opt/lxdkube
+    in_node "$name" -- mkdir -p /etc/lxc-k0s /opt/lxc-k0s
     cat >"$STATE/node-$name.env" <<EOF
 NODE_NAME=$name
 NODE_IP=$ip
@@ -275,18 +277,18 @@ IGNORE_PREFLIGHT_ERRORS=$IGNORE_PREFLIGHT_ERRORS
 MASTER_STOP_TIMEOUT=$MASTER_STOP_TIMEOUT
 ETCD_FSYNC_MAX_MS=$ETCD_FSYNC_MAX_MS
 EOF
-    push_file "$name" "$STATE/node-$name.env" /etc/lxdkube/node.env
+    push_file "$name" "$STATE/node-$name.env" /etc/lxc-k0s/node.env
     if is_pve; then
         local host ctid
         host=$(pve_host_of "$name")
         ctid=$(pve_ctid_of "$name")
         if [ "$host" = local ]; then
-            tar -C "$ROOT" -cf - node lib/common.sh | pct exec "$ctid" -- tar -C /opt/lxdkube -xf - --strip-components=1
+            tar -C "$ROOT" -cf - node lib/common.sh | pct exec "$ctid" -- tar -C /opt/lxc-k0s -xf - --strip-components=1
         else
-            tar -C "$ROOT" -cf - node lib/common.sh | ssh -o BatchMode=yes "root@$host" "pct exec $ctid -- tar -C /opt/lxdkube -xf - --strip-components=1"
+            tar -C "$ROOT" -cf - node lib/common.sh | ssh -o BatchMode=yes "root@$host" "pct exec $ctid -- tar -C /opt/lxc-k0s -xf - --strip-components=1"
         fi
     else
-        tar -C "$ROOT" -cf - node lib/common.sh | "$LXC" exec "$name" -- tar -C /opt/lxdkube -xf - --strip-components=1
+        tar -C "$ROOT" -cf - node lib/common.sh | "$LXC" exec "$name" -- tar -C /opt/lxc-k0s -xf - --strip-components=1
     fi
 }
 
@@ -305,7 +307,7 @@ sync_kernel_config() {
 node_exec() {
     local name=$1 script=$2
     shift 2
-    in_node "$name" -- env LXDKUBE_NODE_ENV=/etc/lxdkube/node.env bash "/opt/lxdkube/$script" "$@"
+    in_node "$name" -- env LXDKUBE_NODE_ENV=/etc/lxc-k0s/node.env bash "/opt/lxc-k0s/$script" "$@"
 }
 
 # for_each_node_parallel LOG_PREFIX COMMAND NAME ARGS...
@@ -348,8 +350,8 @@ require_incus() {
         require_pve
         return
     fi
-    command -v "$LXC" >/dev/null || die "$LXC CLI not found: run 'lxdkube incus-init' first (or install Incus)"
-    "$LXC" storage list >/dev/null 2>&1 || die "$LXC daemon unreachable: run 'lxdkube incus-init' first"
+    command -v "$LXC" >/dev/null || die "$LXC CLI not found: run 'lxc-k0s incus-init' first (or install Incus)"
+    "$LXC" storage list >/dev/null 2>&1 || die "$LXC daemon unreachable: run 'lxc-k0s incus-init' first"
 }
 
 # running NAME -> true if container NAME exists and is running. NAME is looked up in

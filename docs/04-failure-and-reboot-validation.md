@@ -1,6 +1,6 @@
 # Failure and reboot validation
 
-`sudo ./lxdkube validate` proves what the cluster is built to guarantee. It runs four stages,
+`sudo ./lxc-k0s validate` proves what the cluster is built to guarantee. It runs four stages,
 84 checks in all, and exits with a non-zero status when one of them has failed:
 
 | Stage | What it does to the cluster | What that proves |
@@ -15,9 +15,9 @@ are destructive: they stop masters and freeze etcd, so run them on a cluster tha
 that.
 
 ```console
-sudo ./lxdkube validate              # the four stages
-sudo ./lxdkube validate etcd         # one of them
-sudo ./lxdkube validate post-reboot  # after the host rebooted
+sudo ./lxc-k0s validate              # the four stages
+sudo ./lxc-k0s validate etcd         # one of them
+sudo ./lxc-k0s validate post-reboot  # after the host rebooted
 ```
 
 Each stage that measures a running cluster first waits up to 60 s for every pod of
@@ -214,7 +214,7 @@ By hand:
 while sleep 0.5; do curl -sk --max-time 2 https://10.20.30.10:6443/readyz || echo "no answer at $(date +%T)"; done
 sudo incus stop kcp3                      # in another terminal
 ip neigh show 10.20.30.10 dev incusbr0    # the MAC of the master that took over
-sudo ./lxdkube kubectl -n kube-system get lease plndr-cp-lock -o jsonpath='{.spec.holderIdentity}'
+sudo ./lxc-k0s kubectl -n kube-system get lease plndr-cp-lock -o jsonpath='{.spec.holderIdentity}'
 ```
 
 ## 3. reboot: every master restarted in turn
@@ -259,7 +259,7 @@ all three restarts.
 ## 4. post-reboot: after the host rebooted
 
 Run it after the host itself has rebooted (`sudo systemctl reboot`, then
-`sudo ./lxdkube validate post-reboot`). It is the only stage that expects a control plane
+`sudo ./lxc-k0s validate post-reboot`). It is the only stage that expects a control plane
 still coming up: every other one refuses to measure a cluster that is not up.
 
 ```text
@@ -351,10 +351,10 @@ IP-in-IP is configured for nodes on another subnet and is not exercised.
 ## 8. Repeating it
 
 ```console
-sudo ./lxdkube validate                  # about 7 minutes
+sudo ./lxc-k0s validate                  # about 7 minutes
 sudo systemctl reboot
 # after the boot:
-sudo ./lxdkube validate post-reboot
+sudo ./lxc-k0s validate post-reboot
 ```
 
 Each stage can be run on its own, and they can be repeated: the test namespace is deleted on

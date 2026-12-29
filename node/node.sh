@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC1090,SC1091
-# Runs INSIDE a controller/worker container as root; `lxdkube` pushes the whole node/
-# directory to /opt/lxdkube and invokes it.
+# Runs INSIDE a controller/worker container as root; `lxc-k0s` pushes the whole node/
+# directory to /opt/lxc-k0s and invokes it.
 #   node.sh prepare    download the pinned k0s binary, hold it, sysctls, sandbox probe
 #   node.sh preflight  prove the container can host a control plane; exit 1 on any failure
 set -euo pipefail
@@ -55,8 +55,8 @@ prepare() {
     # scopes of the running containers, and the next stop kills them without a SIGTERM.
     install -d /etc/systemd/system.conf.d
     stop_timeout=$(printf '[Manager]\nDefaultTimeoutStopSec=%s\n' "$MASTER_STOP_TIMEOUT")
-    if [ "$stop_timeout" != "$(cat /etc/systemd/system.conf.d/20-lxdkube-stop-timeout.conf 2>/dev/null || true)" ]; then
-        printf '%s\n' "$stop_timeout" >/etc/systemd/system.conf.d/20-lxdkube-stop-timeout.conf
+    if [ "$stop_timeout" != "$(cat /etc/systemd/system.conf.d/20-lxc-k0s-stop-timeout.conf 2>/dev/null || true)" ]; then
+        printf '%s\n' "$stop_timeout" >/etc/systemd/system.conf.d/20-lxc-k0s-stop-timeout.conf
         systemctl daemon-reexec
     fi
 

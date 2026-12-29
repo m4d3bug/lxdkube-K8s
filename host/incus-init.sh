@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# lxdkube incus-init -- prepare the Debian 13 host: packages, kernel modules, host sysctls,
+# lxc-k0s incus-init -- prepare the Debian 13 host: packages, kernel modules, host sysctls,
 # bridge, storage pool. Safe to re-run.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -22,15 +22,15 @@ apt-get "${APT[@]}" update -qq
 apt-get "${APT[@]}" install -y -qq incus btrfs-progs curl jq openssl >/dev/null
 
 # Host-level state: kernel modules and sysctls, installed from host/ as two drop-in files so
-# that systemd re-applies them at every boot and `lxdkube preflight` can compare the installed
+# that systemd re-applies them at every boot and `lxc-k0s preflight` can compare the installed
 # copies with this checkout. A container cannot load modules, and these sysctls are global.
 # Order matters once: net.netfilter.nf_conntrack_max only exists once nf_conntrack is loaded,
 # and systemd runs systemd-modules-load before systemd-sysctl, both before Incus starts.
-install -m 0644 "$ROOT/host/k8s-modules.conf" /etc/modules-load.d/90-lxdkube.conf
-install -m 0644 "$ROOT/host/host-sysctl.conf" /etc/sysctl.d/90-lxdkube.conf
+install -m 0644 "$ROOT/host/k8s-modules.conf" /etc/modules-load.d/90-lxc-k0s.conf
+install -m 0644 "$ROOT/host/host-sysctl.conf" /etc/sysctl.d/90-lxc-k0s.conf
 systemctl restart systemd-modules-load.service \
     || die "systemd-modules-load failed: a module in host/k8s-modules.conf is missing from $(uname -r) (journalctl -u systemd-modules-load)"
-sysctl -q -p /etc/sysctl.d/90-lxdkube.conf
+sysctl -q -p /etc/sysctl.d/90-lxc-k0s.conf
 
 require_incus
 

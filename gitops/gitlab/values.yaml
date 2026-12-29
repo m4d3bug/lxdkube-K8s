@@ -19,7 +19,7 @@ gitlab-zoekt:
 global:
   edition: ce
   hosts:
-    domain: lxdkube.m4d3bug.com
+    domain: apps.lxc-k0s.m4d3bug.com
     https: false
     ssh: 192.168.99.25
   ingress:

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cold-start Argo CD and the lxdkube-core app-of-apps.
+# Cold-start Argo CD and the lxc-k0s-core app-of-apps.
 # Run on a controller (k0s kubectl) or any host with cluster-admin kubectl.
 # Optional secret inputs, exported before a rebuild:
 #   ARGOCD_ADMIN_SECRET_FILE=/path/argocd-initial-admin-secret.yaml
@@ -52,7 +52,7 @@ for name in gitlab-object-storage gitlab-registry-storage; do
         || { echo "missing gitlab/$name; set GITLAB_SECRETS_FILE before bootstrap" >&2; exit 1; }
 done
 
-CREDENTIAL_FILE=${CREDENTIAL_FILE:-/var/lib/lxdkube/gitops-credentials}
+CREDENTIAL_FILE=${CREDENTIAL_FILE:-/var/lib/lxc-k0s/gitops-credentials}
 if ! "${KC[@]}" -n monitoring get secret grafana-admin >/dev/null 2>&1; then
     command -v openssl >/dev/null 2>&1 || { echo "openssl is required" >&2; exit 1; }
     password=$(openssl rand -base64 24 | tr -d '\n')
@@ -64,7 +64,15 @@ if ! "${KC[@]}" -n monitoring get secret grafana-admin >/dev/null 2>&1; then
     ok "created monitoring/grafana-admin; credentials saved to $CREDENTIAL_FILE"
 fi
 
-info "installing the lxdkube-core app-of-apps"
+# cloudflared tunnel token (out-of-band; never committed to Git)
+if [ -n "${CLOUDFLARED_TUNNEL_TOKEN_FILE:-}" ] && [ -f "${CLOUDFLARED_TUNNEL_TOKEN_FILE}" ]; then
+    "${KC[@]}" create namespace cloudflared --dry-run=client -o yaml | "${KC[@]}" apply -f - >/dev/null
+    "${KC[@]}" -n cloudflared create secret generic cloudflared-token \
+        --from-file=token="${CLOUDFLARED_TUNNEL_TOKEN_FILE}" >/dev/null
+    ok "created cloudflared/cloudflared-token"
+fi
+
+info "installing the lxc-k0s-core app-of-apps"
 "${KC[@]}" apply -f "$ROOT/gitops/root-application.yaml"
 ok "Argo CD is reconciling core applications from $ROOT/gitops/applications"
 "${KC[@]}" -n argocd get applications

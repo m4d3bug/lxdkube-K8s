@@ -1,6 +1,6 @@
 # Kubernetes control-plane node (Incus / LXD profile).
 #
-# Applied by `lxdkube create`; every @@NAME@@ is rendered from cluster.env.
+# Applied by `lxc-k0s create`; every @@NAME@@ is rendered from cluster.env.
 # The three masters run as UNPRIVILEGED containers: root inside is an unprivileged
 # host UID, so a compromised master owns nothing on the host.
 config:

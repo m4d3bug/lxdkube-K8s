@@ -1,4 +1,4 @@
-# Shared helpers for lxdkube. Sourced by every script; never executed.
+# Shared helpers for lxc-k0s. Sourced by every script; never executed.
 # shellcheck shell=bash
 # Scripts that source this file must already run under `set -euo pipefail`.
 

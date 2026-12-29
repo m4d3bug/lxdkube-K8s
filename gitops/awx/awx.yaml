@@ -6,7 +6,7 @@ spec:
   ingress_type: ingress
   ingress_class_name: nginx
   ingress_hosts:
-    - hostname: awx.lxdkube.m4d3bug.com
+    - hostname: awx.apps.lxc-k0s.m4d3bug.com
   postgres_storage_class: local-path
   projects_persistence: true
   projects_storage_access_mode: ReadWriteOnce

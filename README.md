@@ -30,19 +30,19 @@ The API VIP is `192.168.99.20`. MetalLB assigns `.21` to ingress-nginx, `.24` to
 Run from `rack01` with root SSH access to the other PVE nodes:
 
 ```console
-git clone -b pve-k0s https://github.com/m4d3bug/lxdkube-K8s.git
+git clone -b lxc-k0s https://github.com/m4d3bug/lxdkube-K8s.git
 cd lxdkube-K8s
-export LXDKUBE_ENV=$PWD/cluster.pve.env
-sudo -E ./lxdkube pve-init
-sudo -E ./lxdkube create
-sudo -E ./lxdkube prepare
-sudo -E ./lxdkube preflight
-sudo -E ./lxdkube bootstrap
-sudo -E ./lxdkube create-workers
-sudo -E ./lxdkube pve-ha
+export LXC_K0S_ENV=$PWD/cluster.pve.env
+sudo -E ./lxc-k0s pve-init
+sudo -E ./lxc-k0s create
+sudo -E ./lxc-k0s prepare
+sudo -E ./lxc-k0s preflight
+sudo -E ./lxc-k0s bootstrap
+sudo -E ./lxc-k0s create-workers
+sudo -E ./lxc-k0s pve-ha
 ```
 
-The host kubeconfig is `/var/lib/lxdkube/admin.conf`; do not merge it with an OKD kubeconfig.
+The host kubeconfig is `/var/lib/lxc-k0s/admin.conf`; do not merge it with an OKD kubeconfig.
 
 Install the core application plane from Git:
 
@@ -66,7 +66,7 @@ need to destroy a healthy cluster just to bring its configuration back in line w
 ## Destructive rebuild
 
 ```console
-sudo -E ./lxdkube destroy --yes
+sudo -E ./lxc-k0s destroy --yes
 ```
 
 This removes all five CTs, their HA resources and **all root/data volumes**. Back up k0s,
@@ -76,8 +76,8 @@ the targets and exits.
 ## Validation
 
 ```console
-sudo -E ./lxdkube validate                 # disruptive: stops controllers
-sudo -E ./lxdkube kubectl get nodes -o wide
+sudo -E ./lxc-k0s validate                 # disruptive: stops controllers
+sudo -E ./lxc-k0s kubectl get nodes -o wide
 ```
 
 The validation stages freeze etcd and stop/restart controllers. Do not run them on a busy

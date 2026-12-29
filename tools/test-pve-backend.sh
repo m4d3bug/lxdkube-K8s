@@ -3,7 +3,7 @@
 # lifecycle calls, and destroy using mocked pct/ssh/pvesm/pveam binaries.
 set -euo pipefail
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-lab=$(mktemp -d "${TMPDIR:-/tmp}/lxdkube-pve-test.XXXXXXXX")
+lab=$(mktemp -d "${TMPDIR:-/tmp}/lxc-k0s-pve-test.XXXXXXXX")
 trap 'if [ "$?" -ne 0 ]; then tail -n 25 "$lab/calls" >&2 || true; fi; rm -rf "$lab"' EXIT
 
 mkdir -p "$lab"/{bin,host,lib,state,node,cni,ct/301,ct/302,ct/303}
@@ -38,7 +38,7 @@ MASTER_STOP_TIMEOUT="20s"
 ETCD_FSYNC_MAX_MS="150"
 K0S_VERSION="v1.37.4+k0s.0"
 K0S_SHA256="db366ea4f8b0a36e1e55f64d76e5a42f2f33ac4c4e419e9811060ea420121cb4"
-K0S_VRRP_PASS="lxdkube"
+K0S_VRRP_PASS="lxck0s"
 K0S_VRRP_ID="51"
 NETCHECK_IMAGE="docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec"
 POD_CIDR="10.244.0.0/16"
@@ -130,7 +130,7 @@ EOF
 chmod +x "$lab/bin/"*
 rm -rf "$lab/ct/301" "$lab/ct/302" "$lab/ct/303"
 export PATH="$lab/bin:$PATH"
-export LXDKUBE_ENV="$lab/cluster.pve.env"
+export LXC_K0S_ENV="$lab/cluster.pve.env"
 
 # Source cluster.sh and patch local paths to $lab for non-root mock testing.
 (

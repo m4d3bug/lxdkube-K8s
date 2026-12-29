@@ -15,7 +15,7 @@ spec:
         valueFiles:
           - $values/gitops/gitlab/values.yaml
     - repoURL: https://github.com/m4d3bug/lxdkube-K8s.git
-      targetRevision: pve-k0s
+      targetRevision: lxc-k0s
       ref: values
   destination:
     server: https://kubernetes.default.svc

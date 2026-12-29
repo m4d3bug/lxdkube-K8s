@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# lxdkube create -- render the node profile and launch the three masters.
+# lxc-k0s create -- render the node profile and launch the three masters.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 . lib/common.sh

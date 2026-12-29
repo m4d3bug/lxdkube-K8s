@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# lxdkube prepare -- ship node/ to every master and run the node-side preparation in parallel.
+# lxc-k0s prepare -- ship node/ to every master and run the node-side preparation in parallel.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 . lib/common.sh

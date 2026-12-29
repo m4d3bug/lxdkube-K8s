@@ -7,7 +7,7 @@ metadata:
 spec:
   ingressClassName: nginx
   rules:
-    - host: argocd.lxdkube.m4d3bug.com
+    - host: argocd.apps.lxc-k0s.m4d3bug.com
       http:
         paths:
           - path: /

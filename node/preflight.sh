@@ -45,8 +45,8 @@ cgroup_controllers() {
 }
 
 subgroup_can_be_created() {
-    mkdir /sys/fs/cgroup/.lxdkube-probe 2>/dev/null || { echo "cannot create a cgroup under /sys/fs/cgroup"; return 1; }
-    rmdir /sys/fs/cgroup/.lxdkube-probe
+    mkdir /sys/fs/cgroup/.lxc-k0s-probe 2>/dev/null || { echo "cannot create a cgroup under /sys/fs/cgroup"; return 1; }
+    rmdir /sys/fs/cgroup/.lxc-k0s-probe
 }
 
 no_swap_for_kubelet() {
@@ -62,12 +62,12 @@ no_swap_for_kubelet() {
 systemd_seconds() { systemd-analyze timespan "$1" 2>/dev/null | awk '$1 == "μs:" { printf "%d", $2 / 1000000 }'; }
 
 # systemd_stop_timeout -> the stop timeout PID 1 runs with is MASTER_STOP_TIMEOUT, installed by
-# `lxdkube prepare`. It bounds how long `pct stop` waits before it kills what does not stop.
+# `lxc-k0s prepare`. It bounds how long `pct stop` waits before it kills what does not stop.
 systemd_stop_timeout() {
     local have
     have=$(systemctl show -p DefaultTimeoutStopUSec --value)
     [ "$(systemd_seconds "$MASTER_STOP_TIMEOUT")" = "$(systemd_seconds "$have")" ] \
-        || { echo "systemd's stop timeout is ${have:-unknown}, not $MASTER_STOP_TIMEOUT: run 'lxdkube prepare'"; return 1; }
+        || { echo "systemd's stop timeout is ${have:-unknown}, not $MASTER_STOP_TIMEOUT: run 'lxc-k0s prepare'"; return 1; }
 }
 
 ge() { [ "$1" -ge "$2" ] || { echo "got $1, need >= $2"; return 1; }; }
@@ -77,7 +77,7 @@ df_free_gib() { df -BG --output=avail "$1" | awk 'NR==2{gsub(/G/,""); print $1}'
 mem_mib() { awk '/^MemTotal:/{print int($2/1024)}' /proc/meminfo; }
 
 k0s_binary_is_pinned() {
-    [ -x /usr/local/bin/k0s ] || { echo "/usr/local/bin/k0s missing: run 'lxdkube prepare'"; return 1; }
+    [ -x /usr/local/bin/k0s ] || { echo "/usr/local/bin/k0s missing: run 'lxc-k0s prepare'"; return 1; }
     local got
     got=$(sha256sum /usr/local/bin/k0s | awk '{print $1}')
     [ "$got" = "$K0S_SHA256" ] || { echo "k0s binary: got $got, want $K0S_SHA256"; return 1; }
@@ -85,7 +85,7 @@ k0s_binary_is_pinned() {
 
 flush_probe_chain() {  # flush_probe_chain FAMILY
     local t
-    for t in filter nat mangle raw; do "$1" -t "$t" -F LXDKUBE_PREFLIGHT 2>/dev/null; "$1" -t "$t" -X LXDKUBE_PREFLIGHT 2>/dev/null; done
+    for t in filter nat mangle raw; do "$1" -t "$t" -F LXC_K0S_PREFLIGHT 2>/dev/null; "$1" -t "$t" -X LXC_K0S_PREFLIGHT 2>/dev/null; done
 }
 
 iptables_backend() {  # iptables_backend BINARY -> prints nft or legacy
@@ -113,25 +113,25 @@ iptables_roundtrip() {
     local fam t set family ok rules r
     for fam in iptables ip6tables; do
         if [ "$fam" = iptables ]; then
-            set=lxdkube-preflight family=inet
-            rules=("-t nat -A LXDKUBE_PREFLIGHT -p tcp -m comment --comment lxdkube -j DNAT --to-destination $NODE_IP:6443")
+            set=lxc-k0s-preflight family=inet
+            rules=("-t nat -A LXC_K0S_PREFLIGHT -p tcp -m comment --comment lxc-k0s -j DNAT --to-destination $NODE_IP:6443")
         else
-            set=lxdkube-preflight6 family=inet6
+            set=lxc-k0s-preflight6 family=inet6
             rules=()
         fi
         ipset create "$set" hash:ip family "$family" || { echo "ipset: no IP set support"; return 1; }
         for t in filter nat mangle raw; do
-            $fam -t "$t" -N LXDKUBE_PREFLIGHT 2>&1 || { flush_probe_chain "$fam"; ipset destroy "$set"; return 1; }
+            $fam -t "$t" -N LXC_K0S_PREFLIGHT 2>&1 || { flush_probe_chain "$fam"; ipset destroy "$set"; return 1; }
         done
         ok=1
-        $fam -t nat -A LXDKUBE_PREFLIGHT -m comment --comment lxdkube -m mark --mark 0x2000 -j MASQUERADE 2>&1 || ok=0
-        $fam -t nat -A LXDKUBE_PREFLIGHT -p tcp -m statistic --mode random --probability 0.5 -j REDIRECT --to-ports 6443 2>&1 || ok=0
+        $fam -t nat -A LXC_K0S_PREFLIGHT -m comment --comment lxc-k0s -m mark --mark 0x2000 -j MASQUERADE 2>&1 || ok=0
+        $fam -t nat -A LXC_K0S_PREFLIGHT -p tcp -m statistic --mode random --probability 0.5 -j REDIRECT --to-ports 6443 2>&1 || ok=0
         for r in "${rules[@]}"; do
             # shellcheck disable=SC2086  # each entry is one rule, split into words
             $fam $r 2>&1 || ok=0
         done
-        $fam -t filter -A LXDKUBE_PREFLIGHT -p tcp -m conntrack --ctstate NEW -m multiport --dports 80,443 -m addrtype --dst-type LOCAL -j REJECT 2>&1 || ok=0
-        $fam -t raw -A LXDKUBE_PREFLIGHT -m set --match-set "$set" src -j MARK --set-xmark 0x1/0x1 2>&1 || ok=0
+        $fam -t filter -A LXC_K0S_PREFLIGHT -p tcp -m conntrack --ctstate NEW -m multiport --dports 80,443 -m addrtype --dst-type LOCAL -j REJECT 2>&1 || ok=0
+        $fam -t raw -A LXC_K0S_PREFLIGHT -m set --match-set "$set" src -j MARK --set-xmark 0x1/0x1 2>&1 || ok=0
         flush_probe_chain "$fam"
         ipset destroy "$set"
         [ "$ok" = 1 ] || { echo "$fam: a rule used by kube-proxy/Calico was rejected (kernel module missing on the host)"; return 1; }
@@ -169,13 +169,13 @@ etcd_fsync_p99_ms() {
 }
 
 # k0s sysinfo: the distribution's own pre-flight checks. Needs the k0s binary from
-# `lxdkube prepare`. One finding is expected and tolerated in an unprivileged container:
+# `lxc-k0s prepare`. One finding is expected and tolerated in an unprivileged container:
 # k0s detects the cgroup v2 "devices" controller by attaching an eBPF device filter, which
 # a container without CAP_BPF/CAP_SYS_ADMIN cannot do (EPERM, MEMLOCK cannot be raised).
 # k0s install controller is run with --ignore-pre-flight-checks for exactly this reason.
 # Every other error category is a real failure.
 k0s_sysinfo() {
-    [ -x /usr/local/bin/k0s ] || { echo "/usr/local/bin/k0s missing: run 'lxdkube prepare'"; return 1; }
+    [ -x /usr/local/bin/k0s ] || { echo "/usr/local/bin/k0s missing: run 'lxc-k0s prepare'"; return 1; }
     local out err
     # k0s sysinfo exits non-zero whenever any finding is not a pass; the JSON report is still
     # complete, so the exit status is ignored and the categories are judged here.

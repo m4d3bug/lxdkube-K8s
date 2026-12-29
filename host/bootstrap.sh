@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# lxdkube bootstrap -- bring up the k0s control plane:
+# lxc-k0s bootstrap -- bring up the k0s control plane:
 #   push node/ -> install k0s -> first controller (k0s init) -> VIP -> join controllers -> CNI ready
 # Every step is skipped when its output already exists, so an interrupted run can be resumed.
 # The preflight runs first, every time.
@@ -43,7 +43,7 @@ render_k0s_yaml() {
 apiVersion: k0s.k0sproject.io/v1beta1
 kind: ClusterConfig
 metadata:
-  name: lxdkube
+  name: lxc-k0s
 spec:
   api:
     address: $ip
@@ -51,6 +51,8 @@ spec:
     port: 6443
     sans:
 $sans
+      - $API_DOMAIN
+      - $API_INT_DOMAIN
   network:
     provider: calico
     podCIDR: $POD_CIDR
@@ -131,9 +133,9 @@ if [ ${#pending[@]} -gt 0 ]; then
     mv -f "$STATE/k0s-controller-token.tmp" "$STATE/k0s-controller-token"
     for i in "${pending[@]}"; do
         name=${NODE_NAMES[i]}
-        push_file "$name" "$STATE/k0s-controller-token" /etc/lxdkube/controller-token
+        push_file "$name" "$STATE/k0s-controller-token" /etc/lxc-k0s/controller-token
         info "joining $name as controller (log: $STATE/k0s-$name.log)"
-        in_node "$name" -- sh -c 'k0s install controller --token-file /etc/lxdkube/controller-token -c /etc/k0s/k0s.yaml --ignore-pre-flight-checks --start' \
+        in_node "$name" -- sh -c 'k0s install controller --token-file /etc/lxc-k0s/controller-token -c /etc/k0s/k0s.yaml --ignore-pre-flight-checks --start' \
             >"$STATE/k0s-$name.log" 2>&1 \
             || { tail -n 25 "$STATE/k0s-$name.log" >&2; die "k0s controller join failed on $name"; }
         ok "$name joined as a controller"
@@ -143,7 +145,7 @@ rm -f "$STATE/k0s-controller-token"
 
 # The control plane is up when all three etcd members are healthy and the leader is one of
 # them. Controllers are not nodes: k0s registers Node objects only for workers, so node/CNI
-# readiness belongs to `lxdkube create-workers` (Calico's DaemonSet then schedules there).
+# readiness belongs to `lxc-k0s create-workers` (Calico's DaemonSet then schedules there).
 etcd_members_healthy() {
     local members
     members=$(in_node "$FIRST" -- k0s etcd member-list 2>/dev/null | jq -r '.members | keys | length')
@@ -154,4 +156,4 @@ wait_for 180 "etcd has ${#NODE_NAMES[@]} members" etcd_members_healthy
 echo
 in_node "$FIRST" -- "${KC[@]}" --server "https://$VIP:$K0S_API_PORT" get cs 2>/dev/null | grep -v Warning
 ok "k0s control plane is up: ${#NODE_NAMES[@]} controllers, etcd ${#NODE_NAMES[@]}-member. API endpoint https://$VIP:6443, kubeconfig $STATE/admin.conf"
-ok "next: lxdkube create-workers, then lxdkube validate"
+ok "next: lxc-k0s create-workers, then lxc-k0s validate"

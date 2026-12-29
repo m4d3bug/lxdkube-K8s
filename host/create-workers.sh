@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# lxdkube create-workers -- create the worker CTs (PVE) and join them to the k0s cluster.
+# lxc-k0s create-workers -- create the worker CTs (PVE) and join them to the k0s cluster.
 # WORKERS=("name=ipv4" ...), parallel to PVE_WORKER_HOSTS / PVE_WORKER_CTIDS.
 # A worker CT is created like a controller (unprivileged, nesting/keyctl, /dev/kmsg,
 # synced kernel config, swap=0) and joined with a worker token; each gets a data disk
@@ -25,7 +25,7 @@ worker_api_up() {
     [ "$(in_node "$FIRST" -- "${KC[@]}" --server "https://$VIP:$K0S_API_PORT" --request-timeout=5s \
         get --raw=/readyz 2>/dev/null)" = ok ]
 }
-worker_api_up || die "the API does not answer through the VIP: run 'lxdkube bootstrap' first"
+worker_api_up || die "the API does not answer through the VIP: run 'lxc-k0s bootstrap' first"
 
 [ "${#WORKERS[@]}" -eq "${#PVE_WORKER_HOSTS[@]}" ] || die "WORKERS and PVE_WORKER_HOSTS must list the same count"
 [ "${#WORKERS[@]}" -eq "${#PVE_WORKER_CTIDS[@]}" ] || die "WORKERS and PVE_WORKER_CTIDS must list the same count"
@@ -74,7 +74,7 @@ for i in "${!WORKER_NAMES[@]}"; do
         host_run "$host" sh -c 'k="config-$(uname -r)"; pct push "$1" "/boot/$k" "/boot/$k" >/dev/null && pct exec "$1" -- chmod 0444 "/boot/$k"' _ "$ctid"
     fi
 
-    # The node/ scripts read /etc/lxdkube/node.env; workers get their own with the same
+    # The node/ scripts read /etc/lxc-k0s/node.env; workers get their own with the same
     # k0s pins the controllers carry.
     cat >"$STATE/node-$name.env" <<EOF
 NODE_NAME=$name
@@ -89,21 +89,21 @@ IGNORE_PREFLIGHT_ERRORS=$IGNORE_PREFLIGHT_ERRORS
 MASTER_STOP_TIMEOUT=$MASTER_STOP_TIMEOUT
 ETCD_FSYNC_MAX_MS=$ETCD_FSYNC_MAX_MS
 EOF
-    in_node "$name" -- mkdir -p /etc/lxdkube /opt/lxdkube
-    push_file "$name" "$STATE/node-$name.env" /etc/lxdkube/node.env
-    in_node "$name" -- test -s /etc/lxdkube/node.env || die "node.env did not land in $name"
+    in_node "$name" -- mkdir -p /etc/lxc-k0s /opt/lxc-k0s
+    push_file "$name" "$STATE/node-$name.env" /etc/lxc-k0s/node.env
+    in_node "$name" -- test -s /etc/lxc-k0s/node.env || die "node.env did not land in $name"
     if is_pve; then
         whost="$host"
         wctid="$ctid"
         if [ "$whost" = local ]; then
-            tar -C "$ROOT" -cf - node lib/common.sh | pct exec "$wctid" -- tar -C /opt/lxdkube -xf - --strip-components=1
+            tar -C "$ROOT" -cf - node lib/common.sh | pct exec "$wctid" -- tar -C /opt/lxc-k0s -xf - --strip-components=1
         else
-            tar -C "$ROOT" -cf - node lib/common.sh | ssh -o BatchMode=yes "root@$whost" "pct exec $wctid -- tar -C /opt/lxdkube -xf - --strip-components=1"
+            tar -C "$ROOT" -cf - node lib/common.sh | ssh -o BatchMode=yes "root@$whost" "pct exec $wctid -- tar -C /opt/lxc-k0s -xf - --strip-components=1"
         fi
     else
-        tar -C "$ROOT" -cf - node lib/common.sh | "$LXC" exec "$name" -- tar -C /opt/lxdkube -xf - --strip-components=1
+        tar -C "$ROOT" -cf - node lib/common.sh | "$LXC" exec "$name" -- tar -C /opt/lxc-k0s -xf - --strip-components=1
     fi
-    in_node "$name" -- env LXDKUBE_NODE_ENV=/etc/lxdkube/node.env bash /opt/lxdkube/node.sh prepare \
+    in_node "$name" -- env LXDKUBE_NODE_ENV=/etc/lxc-k0s/node.env bash /opt/lxc-k0s/node.sh prepare \
         >"$STATE/prepare-$name.log" 2>&1 \
         || { tail -n 15 "$STATE/prepare-$name.log" >&2; die "worker prepare failed on $name"; }
 
@@ -129,7 +129,7 @@ EOF
 apiVersion: k0s.k0sproject.io/v1beta1
 kind: ClusterConfig
 metadata:
-  name: lxdkube
+  name: lxc-k0s
 spec:
   api:
     address: $ip
@@ -179,9 +179,9 @@ EOF
     in_node "$FIRST" -- sh -c 'k0s token create --role worker --expiry 1h' \
         >"$STATE/k0s-worker-token" 2>/dev/null
     [ -s "$STATE/k0s-worker-token" ] || die "could not mint a worker join token on $FIRST"
-    push_file "$name" "$STATE/k0s-worker-token" /etc/lxdkube/worker-token
+    push_file "$name" "$STATE/k0s-worker-token" /etc/lxc-k0s/worker-token
     info "joining $name as worker (log: $STATE/k0s-$name.log)"
-    in_node "$name" -- sh -c 'k0s install worker --token-file /etc/lxdkube/worker-token --ignore-pre-flight-checks --start' \
+    in_node "$name" -- sh -c 'k0s install worker --token-file /etc/lxc-k0s/worker-token --ignore-pre-flight-checks --start' \
         >"$STATE/k0s-$name.log" 2>&1 \
         || { tail -n 25 "$STATE/k0s-$name.log" >&2; die "k0s worker join failed on $name"; }
     ok "$name joined as a worker"

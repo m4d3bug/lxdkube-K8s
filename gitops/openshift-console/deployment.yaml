@@ -1,0 +1,56 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: openshift-console
+  namespace: openshift-console
+  labels:
+    app: openshift-console
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: openshift-console
+  template:
+    metadata:
+      labels:
+        app: openshift-console
+    spec:
+      serviceAccountName: openshift-console
+      containers:
+        - name: console
+          image: quay.io/openshift/origin-console@sha256:13cc82d654ad8e7db7d723b978890e11dfc21302e84865e7d229a9ce7ba5f3f5
+          args:
+            - --listen=http://0.0.0.0:9000
+            - --base-address=https://console-openshift-console.apps.lxc-k0s.m4d3bug.com
+            - --k8s-mode=in-cluster
+            - --user-auth=disabled
+            - --branding=okd
+          env:
+            - name: BRIDGE_K8S_AUTH_BEARER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: openshift-console-token
+                  key: token
+          ports:
+            - containerPort: 9000
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 9000
+              scheme: HTTP
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 9000
+              scheme: HTTP
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 512Mi

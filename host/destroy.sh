@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# lxdkube destroy --yes -- remove the controllers, workers and their PVE HA resources.
+# lxc-k0s destroy --yes -- remove the controllers, workers and their PVE HA resources.
 # This destroys the RBD root and data volumes. Host modules/sysctls stay in place.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -15,7 +15,7 @@ if [ "${1:-}" != --yes ]; then
     else
         printf '  %s\n' "${NODE_NAMES[@]}" ${WORKER_NAMES[@]+"${WORKER_NAMES[@]}"} >&2
     fi
-    die "re-run as 'lxdkube destroy --yes' after backing up the cluster and application data"
+    die "re-run as 'lxc-k0s destroy --yes' after backing up the cluster and application data"
 fi
 
 WORKER_NAMES=()

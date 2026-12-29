@@ -3,7 +3,7 @@
 set -euo pipefail
 export REPO
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-lab=$(mktemp -d "${TMPDIR:-/tmp}/lxdkube-test.XXXXXXXX")
+lab=$(mktemp -d "${TMPDIR:-/tmp}/lxc-k0s-test.XXXXXXXX")
 trap 'if [ "$?" -ne 0 ]; then tail -n 25 "$lab/log" "$lab/calls" >&2 || true; fi; rm -rf "$lab"' EXIT
 mkdir -p "$lab"/{host,lib,state,kcp1,kcp2,kcp3}
 cp "$REPO/host/bootstrap.sh" "$lab/host/"
@@ -41,7 +41,7 @@ push_file() {
     mkdir -p "$(dirname "$1$3")"
     cp "$2" "$1$3"
     case "$3" in
-        /etc/lxdkube/controller-token) touch "$1/joined" "$1/k0s.yaml" ;;
+        /etc/lxc-k0s/controller-token) touch "$1/joined" "$1/k0s.yaml" ;;
     esac
 }
 in_node() {
@@ -57,8 +57,8 @@ in_node() {
         'sh -c k0s install controller -c /etc/k0s/k0s.yaml --ignore-pre-flight-checks --start') touch "$node/joined" "$node/k0s.yaml" ;;
         'sh -c k0s token create --role controller --expiry 1h')
             printf 'apiVersion: v1\nclusters:\n- cluster:\n    server: https://192.168.99.20:6443\n  name: k0s\nusers:\n- name: controller-bootstrap\n  user:\n    token: test-token\n' ;;
-        'sh -c k0s install controller --token-file /etc/lxdkube/controller-token -c /etc/k0s/k0s.yaml --ignore-pre-flight-checks --start')
-            grep -q "https://192.168.99.17:9443" "$node/etc/lxdkube/controller-token" || die "join token server was not rewritten to the join API"
+        'sh -c k0s install controller --token-file /etc/lxc-k0s/controller-token -c /etc/k0s/k0s.yaml --ignore-pre-flight-checks --start')
+            grep -q "https://192.168.99.17:9443" "$node/etc/lxc-k0s/controller-token" || die "join token server was not rewritten to the join API"
             touch "$node/joined" "$node/k0s.yaml" ;;
         'k0s kubectl --kubeconfig /var/lib/k0s/pki/admin.conf '--server*get\ --raw=/readyz)
             [ ! -f vip-outage ] || return 1
@@ -75,7 +75,7 @@ in_node() {
 EOF
 
 cd "$lab"
-export LXDKUBE_ENV="$REPO/cluster.pve.env"
+export LXC_K0S_ENV="$REPO/cluster.pve.env"
 bootstrap() { bash host/bootstrap.sh >log 2>&1; }
 
 # Interrupted first-controller runs: the failures are reported and nothing is left half-written.

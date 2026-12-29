@@ -1,0 +1,18 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: openshift-console
+  namespace: openshift-console
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: console-openshift-console.apps.lxc-k0s.m4d3bug.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: openshift-console
+                port:
+                  number: 9000

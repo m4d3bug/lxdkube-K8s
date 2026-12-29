@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# lxdkube preflight -- the host half first, then the node half on all three masters.
+# lxc-k0s preflight -- the host half first, then the node half on all three masters.
 # Exit status is non-zero if any check fails anywhere: bootstrap refuses to run otherwise.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."

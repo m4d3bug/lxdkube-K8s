@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# lxdkube -- a 3-controller HA Kubernetes control plane in Debian 13 LXC containers.
+# lxc-k0s -- a 3-controller HA Kubernetes control plane in Debian 13 LXC containers.
 #
-#   lxdkube incus-init             once per host: Incus, kernel modules, sysctls, bridge, storage pool
-#   lxdkube pve-init               once per PVE host: kernel modules, sysctls, template, bridge/pool check
-#   lxdkube create                 apply the node profile and launch the three controllers
-#   lxdkube create-workers         create the worker CTs and join them to the cluster
-#   lxdkube pve-ha                 reconcile PVE HA resources and anti-affinity rules
-#   lxdkube prepare                the pinned k0s binary in every controller
-#   lxdkube preflight              host + node checks; bootstrap refuses to run otherwise
-#   lxdkube bootstrap              k0s controller #1 -> keepalived VIP -> join controllers -> CNI
-#   lxdkube validate [STAGE...]    etcd | ha-vip | reboot | connectivity (default: all)
-#   lxdkube kubectl -- ARGS...     kubectl on the first running controller
-#   lxdkube destroy --yes          delete controllers, workers, HA resources and ALL their disks
+#   lxc-k0s incus-init             once per host: Incus, kernel modules, sysctls, bridge, storage pool
+#   lxc-k0s pve-init               once per PVE host: kernel modules, sysctls, template, bridge/pool check
+#   lxc-k0s create                 apply the node profile and launch the three controllers
+#   lxc-k0s create-workers         create the worker CTs and join them to the cluster
+#   lxc-k0s pve-ha                 reconcile PVE HA resources and anti-affinity rules
+#   lxc-k0s prepare                the pinned k0s binary in every controller
+#   lxc-k0s preflight              host + node checks; bootstrap refuses to run otherwise
+#   lxc-k0s bootstrap              k0s controller #1 -> keepalived VIP -> join controllers -> CNI
+#   lxc-k0s validate [STAGE...]    etcd | ha-vip | reboot | connectivity (default: all)
+#   lxc-k0s kubectl -- ARGS...     kubectl on the first running controller
+#   lxc-k0s destroy --yes          delete controllers, workers, HA resources and ALL their disks
 #
 # Order: (incus-init | pve-init) -> create -> prepare -> preflight -> bootstrap
 #        -> create-workers -> pve-ha -> validate
@@ -26,11 +26,11 @@ stage=${1:-help}
 case "$stage" in
     incus-init)
         require_root
-        is_pve && die "LXC=pve is set; run 'lxdkube pve-init' instead (never install Incus on a PVE host)"
+        is_pve && die "LXC=pve is set; run 'lxc-k0s pve-init' instead (never install Incus on a PVE host)"
         exec "$ROOT/host/incus-init.sh" ;;
     pve-init)
         require_root
-        is_pve || die "pve-init requires LXC=\"pve\" (e.g. LXDKUBE_ENV=./cluster.pve.env)"
+        is_pve || die "pve-init requires LXC=\"pve\" (e.g. LXC_K0S_ENV=./cluster.pve.env)"
         exec "$ROOT/host/pve-init.sh" ;;
     create) require_root; exec "$ROOT/host/create-masters.sh" ;;
     create-workers) require_root; exec "$ROOT/host/create-workers.sh" ;;
@@ -49,5 +49,5 @@ case "$stage" in
         die "no controller is running" ;;
     destroy) require_root; exec "$ROOT/host/destroy.sh" "$@" ;;
     help) sed -n '2,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
-    *) die "unknown stage '$stage' (try: lxdkube help)" ;;
+    *) die "unknown stage '$stage' (try: lxc-k0s help)" ;;
 esac

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# lxdkube validate [STAGE...] -- prove what the cluster is built to guarantee.
+# lxc-k0s validate [STAGE...] -- prove what the cluster is built to guarantee.
 #   etcd          3-member quorum; the leader's etcd process frozen: the survivors elect and commit
 #   ha-vip        the VIP leaves a master that is stopped gracefully, then one that is killed
 #   reboot        every master restarted in turn, with what must persist inside the container
@@ -53,10 +53,10 @@ settle() {
 case " ${stages[*]} " in
     *" post-reboot "*) ;;
     *)
-        kctl get nodes >/dev/null 2>&1 || die "no control plane answers: run 'lxdkube bootstrap' first"
+        kctl get nodes >/dev/null 2>&1 || die "no control plane answers: run 'lxc-k0s bootstrap' first"
         if ! cluster_is_up; then
             info "kube-system is not fully up yet (listed above); waiting up to 60 s"
-            settle 60 >/dev/null || die "kube-system is not fully up 60 s later; run 'lxdkube bootstrap'"
+            settle 60 >/dev/null || die "kube-system is not fully up 60 s later; run 'lxc-k0s bootstrap'"
         fi
         ;;
 esac
@@ -362,8 +362,8 @@ apply_netcheck() {
     local name
     for name in "${NODE_NAMES[@]}"; do
         running "$name" || continue
-        push_file "$name" "$STATE/validate-netcheck.yaml" /etc/lxdkube/validate-netcheck.yaml
-        if in_node "$name" -- k0s kubectl --kubeconfig /var/lib/k0s/pki/admin.conf --request-timeout=20s apply -f /etc/lxdkube/validate-netcheck.yaml; then
+        push_file "$name" "$STATE/validate-netcheck.yaml" /etc/lxc-k0s/validate-netcheck.yaml
+        if in_node "$name" -- k0s kubectl --kubeconfig /var/lib/k0s/pki/admin.conf --request-timeout=20s apply -f /etc/lxc-k0s/validate-netcheck.yaml; then
             return 0
         fi
     done
@@ -431,7 +431,7 @@ stage_connectivity() {
     check "DNS: netcheck.$NS.svc.cluster.local resolves to the ClusterIP" -- resolves "${P_NAME[0]}" "netcheck.$NS.svc.cluster.local." "$cip"
     check "DNS: the short name netcheck resolves through the search path" -- resolves "${P_NAME[0]}" netcheck "$cip"
     check "DNS: a name that does not exist is answered with a failure" \
-        -- kctl_not "$NS" "${P_NAME[0]}" no-such-service.lxdkube-validate.svc.cluster.local.
+        -- kctl_not "$NS" "${P_NAME[0]}" no-such-service.lxc-k0s-validate.svc.cluster.local.
     for i in "${!P_NAME[@]}"; do
         check "on ${P_NODE[i]}, kube-proxy and Calico rules exist and live only in the nf_tables backend" -- single_iptables_backend "${P_NODE[i]}"
     done

@@ -1,7 +1,7 @@
 # Helpers shared by the validation stages. Requires lib/common.sh and lib/cluster.sh.
 # shellcheck shell=bash
 
-NS=lxdkube-validate            # namespace for everything validation creates; deleted on exit
+NS=lxc-k0s-validate            # namespace for everything validation creates; deleted on exit
 WATCH_PID=
 WATCH_LOG=$STATE/validate-vip.log
 

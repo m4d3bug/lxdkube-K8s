@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# lxdkube pve-ha -- reconcile PVE HA resources and placement rules for controllers/workers.
+# lxc-k0s pve-ha -- reconcile PVE HA resources and placement rules for controllers/workers.
 # Controllers spread over all prepared hosts. Workers use rack05/rack02; co-location is
 # allowed only after a host failure, because those are the sole hosts that can hold both.
 set -euo pipefail

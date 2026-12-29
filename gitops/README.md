@@ -14,6 +14,8 @@
 | monitoring | kube-prometheus-stack 96.11.0 + `monitoring/values.yaml` | Prometheus, Alertmanager and Grafana |
 | gitlab | GitLab chart 9.11.17 + `gitlab/values.yaml` | GitLab CE, Gitaly, PostgreSQL, Redis and Registry |
 | awx-operator + awx | awx-operator 2.19.1 + `awx/awx.yaml` | AWX and its PostgreSQL/projects PVCs |
+| openshift-console | this repository | OKD web console with a long-lived SA token |
+| cloudflared | this repository | Cloudflare Tunnel connectors for `*.apps.lxc-k0s.m4d3bug.com` |
 
 Edit values or manifests, commit and push to `pve-k0s`. Do not hand-edit live objects that Argo
 CD owns; its automated self-heal will revert them.
@@ -28,7 +30,9 @@ No plaintext credentials are stored here. `bootstrap.sh` accepts:
   `gitlab-object-storage` and `gitlab-registry-storage` (required). The object-store connection
   and registry config must point to a working S3 endpoint and their buckets must exist;
 - `CREDENTIAL_FILE`: where a newly generated Grafana admin password is appended
-  (default `/var/lib/lxdkube/gitops-credentials`).
+  (default `/var/lib/lxc-k0s/gitops-credentials`);
+- `CLOUDFLARED_TUNNEL_TOKEN_FILE`: a file containing the Cloudflare Tunnel token;
+  stored as `cloudflared/cloudflared-token`.
 
 A fresh site must supply its own S3 credentials and may omit the Argo CD admin export. GitLab
 and AWX generate fresh database/admin secrets when old ones are not restored.

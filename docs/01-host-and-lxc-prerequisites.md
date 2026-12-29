@@ -2,8 +2,8 @@
 
 What a Debian 13 host has to provide for an unprivileged container to run a Kubernetes
 control plane, where each item lives, and what was measured. Everything here is applied by
-`sudo ./lxdkube incus-init` and `sudo ./lxdkube create`, and checked by
-`sudo ./lxdkube preflight`.
+`sudo ./lxc-k0s incus-init` and `sudo ./lxc-k0s create`, and checked by
+`sudo ./lxc-k0s preflight`.
 
 Measured on Debian 13 (trixie), kernel `6.12.115+deb13.1-cloud-arm64`, Incus 6.0.4 from the
 Debian repository, containerd 2.4.3, runc 1.5.3, Kubernetes 1.37.4. The host was an arm64 VM.
@@ -30,7 +30,7 @@ its own, and load most kernel modules on demand. Each of these is proved below a
 
 ## 2. Kernel modules
 
-`host/k8s-modules.conf` is installed as `/etc/modules-load.d/90-lxdkube.conf`. Each entry is
+`host/k8s-modules.conf` is installed as `/etc/modules-load.d/90-lxc-k0s.conf`. Each entry is
 either mounted by containerd or has a rule from kube-proxy (iptables mode) or Calico pointing
 at it. The counts are rules in one master of a freshly bootstrapped cluster, without
 workloads; where test pods change the count, that number follows in parentheses.
@@ -121,7 +121,7 @@ the kernel then aborts the start, and nothing checks it before the first master 
 
 ### On the host: `host/host-sysctl.conf`
 
-Installed as `/etc/sysctl.d/90-lxdkube.conf`. These are global, so `/proc/sys` being
+Installed as `/etc/sysctl.d/90-lxc-k0s.conf`. These are global, so `/proc/sys` being
 read-only inside the container is not a problem to solve but the reason to set them here.
 
 | Sysctl | Value | Why |
@@ -142,7 +142,7 @@ is about 150 MiB per namespace.
 
 The file only exists once `nf_conntrack` is loaded. `systemd-modules-load.service` runs
 before `systemd-sysctl.service` (`After=systemd-modules-load.service` in its unit), so the
-value survives a reboot by construction; `lxdkube validate post-reboot` checks that it did.
+value survives a reboot by construction; `lxc-k0s validate post-reboot` checks that it did.
 
 ### In the master: `node/sysctl-99-kubernetes.conf`
 
@@ -182,7 +182,7 @@ Nothing has to be configured: Debian 13 boots with the unified hierarchy, and LX
 
 ## 5. The profile
 
-`host/k8s-cp-profile.yaml`, applied by `lxdkube create` and rendered with the values of
+`host/k8s-cp-profile.yaml`, applied by `lxc-k0s create` and rendered with the values of
 `cluster.env`.
 
 ```yaml
@@ -238,9 +238,9 @@ an OOM kill of one is visible as a container restart, so the trade was made towa
 exposing the host's kernel log to the containers. To make the other choice:
 
 ```console
-echo 'kernel.dmesg_restrict = 0' | sudo tee /etc/sysctl.d/90-lxdkube-dmesg.conf
-sudo sysctl -q -p /etc/sysctl.d/90-lxdkube-dmesg.conf
-sudo ./lxdkube preflight        # now reports: /dev/kmsg readable: yes
+echo 'kernel.dmesg_restrict = 0' | sudo tee /etc/sysctl.d/90-lxc-k0s-dmesg.conf
+sudo sysctl -q -p /etc/sysctl.d/90-lxc-k0s-dmesg.conf
+sudo ./lxc-k0s preflight        # now reports: /dev/kmsg readable: yes
 ```
 
 ## 7. overlayfs or fuse-overlayfs
@@ -274,13 +274,13 @@ crictl info | jq '.config.containerd.snapshotter'      # "overlayfs"
 
 ## 8. Host, network and addresses
 
-`lxdkube incus-init` creates the managed bridge and the storage pool, nothing else on the host
+`lxc-k0s incus-init` creates the managed bridge and the storage pool, nothing else on the host
 is touched.
 
 | Object | Value from `cluster.env` |
 |---|---|
 | Bridge | `incusbr0`, `10.20.30.1/24`, NAT to the host's network, DHCP from `10.20.30.200` to `10.20.30.250`, no IPv6 |
-| Storage pool | `pool0`: `dir` on `/var/lib/incus-lxdkube/pool0`, or `btrfs` on a block device or a loop file |
+| Storage pool | `pool0`: `dir` on `/var/lib/incus-lxc-k0s/pool0`, or `btrfs` on a block device or a loop file |
 | VIP | `10.20.30.10` |
 | Masters | `kcp1`, `kcp2`, `kcp3` at `10.20.30.11` to `.13` |
 
@@ -307,10 +307,10 @@ API server does not get through that on its own:
 Measured on a master stopped with systemd's defaults: every other process was gone after 3 s
 (etcd needed up to 9 s), and systemd killed the API server when the stop timeout of its unit
 expired, **91 s after the signal**. `MASTER_STOP_TIMEOUT` in `cluster.env` gives the systemd of
-the master a shorter default; `lxdkube prepare` installs it:
+the master a shorter default; `lxc-k0s prepare` installs it:
 
 ```text
-/etc/systemd/system.conf.d/20-lxdkube-stop-timeout.conf
+/etc/systemd/system.conf.d/20-lxc-k0s-stop-timeout.conf
 [Manager]
 DefaultTimeoutStopSec=20s
 ```
@@ -320,14 +320,14 @@ the other two drop its address from the `kubernetes` Endpoints once its lease th
 The node preflight proves that PID 1 runs with the value, and the `ha-vip` and `reboot` stages
 measure the stop.
 
-`lxdkube prepare` follows the file with `systemctl daemon-reexec`, which makes PID 1 read it at
+`lxc-k0s prepare` follows the file with `systemctl daemon-reexec`, which makes PID 1 read it at
 once: the timeout holds from the master's first stop. Without that it would only apply after
 the container's first restart, since a container is running when it is prepared. It
 re-executes only when the file's content changed, and that is deliberate: a re-executed
 systemd no longer knows the scopes of the containers that are already running, and at the
 next stop it kills them without a `SIGTERM` (measured on a master with pods: the stop took
 2 s and no container was signalled). Changing the value on a running cluster therefore costs
-one stop without a `SIGTERM` per master: the first one after `lxdkube prepare`.
+one stop without a `SIGTERM` per master: the first one after `lxc-k0s prepare`.
 
 The timeout belongs to systemd, not to the pod. A pod's `terminationGracePeriodSeconds` plays
 no part when systemd signals the containers itself, which is also why the kubelet's graceful
@@ -351,8 +351,8 @@ value below what etcd needs to stop.
 
 ```console
 # on the host
-grep -c . /etc/modules-load.d/90-lxdkube.conf                       # the module list is installed
-for m in $(sed 's/#.*//' /etc/modules-load.d/90-lxdkube.conf); do grep -qw "$m" /proc/modules || echo "missing: $m"; done
+grep -c . /etc/modules-load.d/90-lxc-k0s.conf                       # the module list is installed
+for m in $(sed 's/#.*//' /etc/modules-load.d/90-lxc-k0s.conf); do grep -qw "$m" /proc/modules || echo "missing: $m"; done
 sysctl net.netfilter.nf_conntrack_max fs.inotify.max_user_instances
 stat -fc %T /sys/fs/cgroup                                            # cgroup2fs
 incus network show incusbr0

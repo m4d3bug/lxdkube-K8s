@@ -1,15 +1,15 @@
 # Pre-flight
 
-`sudo ./lxdkube preflight` proves, before kubeadm touches anything, that the host and every
+`sudo ./lxc-k0s preflight` proves, before kubeadm touches anything, that the host and every
 master can run a control plane. It runs 18 checks on the host and 33 in each of the three
-masters, returns a non-zero status if any of them fails, and `lxdkube bootstrap` runs it
+masters, returns a non-zero status if any of them fails, and `lxc-k0s bootstrap` runs it
 again before it starts: nothing is created on a host or in a master that fails a check.
 
 The principle: every check performs the real operation instead of looking at a version number
 or a kernel document. Where a failure is possible, the kernel's own error message is shown.
 
 ```console
-sudo ./lxdkube preflight
+sudo ./lxc-k0s preflight
 ```
 
 ```text
@@ -18,8 +18,8 @@ host: Debian GNU/Linux 13 (trixie), kernel 6.12.115+deb13.1-cloud-arm64, 6.0.4
   PASS  cgroup v2 (unified hierarchy)
   PASS  kernel config for kubeadm SystemVerification
   PASS  kernel modules exist on host (24 names from host/k8s-modules.conf)
-  PASS  they are loaded at every boot (/etc/modules-load.d/90-lxdkube.conf matches)
-  PASS  host sysctls persist across reboots (/etc/sysctl.d/90-lxdkube.conf matches)
+  PASS  they are loaded at every boot (/etc/modules-load.d/90-lxc-k0s.conf matches)
+  PASS  host sysctls persist across reboots (/etc/sysctl.d/90-lxc-k0s.conf matches)
   PASS  fs.inotify.max_user_instances >= 8192
   PASS  fs.inotify.max_user_watches >= 524288
   PASS  net.netfilter.nf_conntrack_max >= 131072 (524288)
@@ -44,16 +44,16 @@ host: Debian GNU/Linux 13 (trixie), kernel 6.12.115+deb13.1-cloud-arm64, 6.0.4
 | cgroup v2 (`/sys/fs/cgroup` is `cgroup2fs`) | A host booted with `systemd.unified_cgroup_hierarchy=0` |
 | Kernel config for kubeadm `SystemVerification` | No `/boot/config-$(uname -r)` **and** `SystemVerification` not in `IGNORE_PREFLIGHT_ERRORS`. The profile exposes the host's `/boot`, so the file only has to exist here |
 | Kernel modules exist (24 names) | One is missing from the running kernel: `modprobe -b NAME` fails. Checked before any master exists |
-| The module list is loaded at every boot | `/etc/modules-load.d/90-lxdkube.conf` is missing or differs from `host/k8s-modules.conf`: run `lxdkube incus-init` |
-| The host sysctls persist across reboots | Same for `/etc/sysctl.d/90-lxdkube.conf` |
+| The module list is loaded at every boot | `/etc/modules-load.d/90-lxc-k0s.conf` is missing or differs from `host/k8s-modules.conf`: run `lxc-k0s incus-init` |
+| The host sysctls persist across reboots | Same for `/etc/sysctl.d/90-lxc-k0s.conf` |
 | `fs.inotify.max_user_instances >= 8192`, `max_user_watches >= 524288` | Someone lowered them |
 | `net.netfilter.nf_conntrack_max >= 131072` | kube-proxy's floor per node, and the masters cannot raise it |
 | Host clock within 60 s of `https://deb.debian.org/` | The clock is wrong; kubeadm would issue certificates with it |
-| Container manager daemon reachable | `incus storage list` fails: `lxdkube incus-init`, or the daemon is down |
-| Bridge exists, with the planned address | `lxdkube incus-init`, or the bridge is in use by something else |
+| Container manager daemon reachable | `incus storage list` fails: `lxc-k0s incus-init`, or the daemon is down |
+| Bridge exists, with the planned address | `lxc-k0s incus-init`, or the bridge is in use by something else |
 | VIP and master IPs avoid the DHCP range and the bridge address | A planning error in `cluster.env`, before it becomes a duplicate address |
 | VIP is free | `VIP` answers a ping and the cluster does not exist yet: another host owns the address |
-| Storage pool exists, 30 GiB free | `lxdkube incus-init`, or the disk is full |
+| Storage pool exists, 30 GiB free | `lxc-k0s incus-init`, or the disk is full |
 | Host has 3 × `MASTER_CPU` CPUs and 3 × 2048 + 1024 MiB RAM | The kubeadm minimum per control plane, plus the host |
 
 Two of these deserve their reason:
@@ -114,7 +114,7 @@ DefaultTimeoutStopUSec --value`) and wants `MASTER_STOP_TIMEOUT` from `cluster.e
 timeout bounds `incus stop` of a master: when it expires, systemd kills what has not stopped,
 and the API server never stops on its own while the etcd beside it is stopping (the
 [prerequisites document](01-host-and-lxc-prerequisites.md#9-stopping-a-master-systemds-stop-timeout),
-section 9). `lxdkube prepare` installs the value, so a master that fails this check has a
+section 9). `lxc-k0s prepare` installs the value, so a master that fails this check has a
 `cluster.env` that changed after it was prepared; the check says so.
 
 ### Container runtime: `crictl` and cgroups
@@ -151,7 +151,7 @@ The value that counts is the one in `containerd config dump`: that is the config
 containerd runs with, not the file it was given.
 
 The temporary CNI configuration is removed on every exit path, including a failure of the
-probe, and `lxdkube bootstrap` removes any copy it finds. A leftover would be picked up by
+probe, and `lxc-k0s bootstrap` removes any copy it finds. A leftover would be picked up by
 the kubelet, which runs whatever it finds first in `/etc/cni/net.d`, and the pods of the
 bootstrap would get link-local addresses. That happened once while this probe was being
 written, and it is the reason the trap exists.
@@ -176,12 +176,12 @@ the host is made for it, then installs one rule per match and target that the tw
 use, in both families and in all four tables, and removes them:
 
 ```console
-iptables  -t nat    -N LXDKUBE_PREFLIGHT          # and filter, mangle, raw; same with ip6tables
-iptables  -t nat    -A LXDKUBE_PREFLIGHT -m comment --comment lxdkube -m mark --mark 0x2000 -j MASQUERADE
-iptables  -t nat    -A LXDKUBE_PREFLIGHT -p tcp -m statistic --mode random --probability 0.5 -j REDIRECT --to-ports 6443
-iptables  -t nat    -A LXDKUBE_PREFLIGHT -p tcp -m comment --comment lxdkube -j DNAT --to-destination <node IP>:6443
-iptables  -t filter -A LXDKUBE_PREFLIGHT -p tcp -m conntrack --ctstate NEW -m multiport --dports 80,443 -m addrtype --dst-type LOCAL -j REJECT
-iptables  -t raw    -A LXDKUBE_PREFLIGHT -m set --match-set lxdkube-preflight src -j MARK --set-xmark 0x1/0x1
+iptables  -t nat    -N LXC_K0S_PREFLIGHT          # and filter, mangle, raw; same with ip6tables
+iptables  -t nat    -A LXC_K0S_PREFLIGHT -m comment --comment lxc-k0s -m mark --mark 0x2000 -j MASQUERADE
+iptables  -t nat    -A LXC_K0S_PREFLIGHT -p tcp -m statistic --mode random --probability 0.5 -j REDIRECT --to-ports 6443
+iptables  -t nat    -A LXC_K0S_PREFLIGHT -p tcp -m comment --comment lxc-k0s -j DNAT --to-destination <node IP>:6443
+iptables  -t filter -A LXC_K0S_PREFLIGHT -p tcp -m conntrack --ctstate NEW -m multiport --dports 80,443 -m addrtype --dst-type LOCAL -j REJECT
+iptables  -t raw    -A LXC_K0S_PREFLIGHT -m set --match-set lxc-k0s-preflight src -j MARK --set-xmark 0x1/0x1
 ```
 
 A module that the kernel does not have is rejected here, with iptables' own message, before
@@ -229,7 +229,7 @@ and not on the host.
 and calico-node bind-mount it as a hostPath without a type, so the kubelet does not create it,
 and runc refuses to start a container whose bind-mount source is missing (measured with
 runc 1.5.3: `error mounting "/lib/modules" to rootfs at "/lib/modules": ... stat
-/lib/modules: no such file or directory`). `lxdkube prepare` creates the empty directory; the
+/lib/modules: no such file or directory`). `lxc-k0s prepare` creates the empty directory; the
 check sees that it survived.
 
 ### Kubernetes packages
@@ -253,7 +253,7 @@ the preflight.
 |---|---|---|
 | `kubeadm init` stops at "could not bootstrap the admin user"; the kubelet log shows static pods failing with `nsexec: failed to update /proc/self/oom_score_adj: Permission denied` | The CRI gives every pod sandbox `oom_score_adj -999`; lowering it needs `CAP_SYS_RESOURCE` on the host. Loading the default AppArmor profile needs `CAP_MAC_ADMIN` | `restrict_oom_score_adj = true` and `disable_apparmor = true` in `node/containerd-config.toml`; proved by the sandbox check |
 | kube-proxy crashes: `could not set conntrack parameters from kube-proxy configuration: open /sys/module/nf_conntrack/parameters/hashsize: permission denied`; Calico then times out installing its CNI | kube-proxy sizes the conntrack table of the node and starts by reading a module parameter under `/sys` | `conntrack: {maxPerCore: 0, min: 0}` in the kubeadm file; the host sizes the table |
-| Pods fail to start with `error mounting "/lib/modules" to rootfs at "/lib/modules"` | The bind-mount source is missing in the container | `install -d /lib/modules` in `lxdkube prepare` |
+| Pods fail to start with `error mounting "/lib/modules" to rootfs at "/lib/modules"` | The bind-mount source is missing in the container | `install -d /lib/modules` in `lxc-k0s prepare` |
 
 And one that is kubeadm's: without the host's `/boot`, `kubeadm init` fails its
 `SystemVerification` check with "failed to parse kernel config", because Debian 13's kernel has

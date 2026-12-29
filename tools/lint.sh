@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 # -x: follow the sourced files, so that lib/ and validate/lib.sh are checked with their users.
-find . -type f \( -name '*.sh' -o -name lxdkube \) -not -path './.git/*' | sort \
+find . -type f \( -name '*.sh' -o -name lxc-k0s \) -not -path './.git/*' | sort \
     | xargs shellcheck -x -S style
 
 # A *.tmpl file is a template, not YAML, until its @@NAME@@ placeholders are replaced. It is

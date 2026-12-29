@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Host half of `lxdkube preflight`: verifies the Debian 13 host before any master
+# Host half of `lxc-k0s preflight`: verifies the Debian 13 host before any master
 # is created or started. Exit status is non-zero if any check fails.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -80,8 +80,8 @@ clock_is_right() {
 }
 
 installed_copy_matches() {  # installed_copy_matches REPO_FILE INSTALLED_FILE
-    [ -f "$2" ] || { echo "$2 is not installed: run 'lxdkube incus-init'"; return 1; }
-    cmp -s "$1" "$2" || { echo "$2 differs from $1: run 'lxdkube incus-init'"; return 1; }
+    [ -f "$2" ] || { echo "$2 is not installed: run 'lxc-k0s incus-init'"; return 1; }
+    cmp -s "$1" "$2" || { echo "$2 differs from $1: run 'lxc-k0s incus-init'"; return 1; }
 }
 
 host_capacity() {
@@ -117,8 +117,8 @@ pve_installed_copy_matches() {
     local h=$1 src=$2 dst=$3 want got
     want=$(sha256sum "$src" | awk '{print $1}')
     got=$(host_run "$h" sha256sum "$dst" 2>/dev/null | awk '{print $1}' || true)
-    [ -n "$got" ] || { echo "$dst missing on $h: run 'lxdkube pve-init'"; return 1; }
-    [ "$want" = "$got" ] || { echo "$dst differs from $src on $h: run 'lxdkube pve-init'"; return 1; }
+    [ -n "$got" ] || { echo "$dst missing on $h: run 'lxc-k0s pve-init'"; return 1; }
+    [ "$want" = "$got" ] || { echo "$dst differs from $src on $h: run 'lxc-k0s pve-init'"; return 1; }
 }
 
 pve_bridge_in_subnet() {
@@ -169,10 +169,10 @@ if is_pve; then
         check "[$h] cgroup v2 (unified hierarchy)" -- test "$(host_run "$h" stat -fc %T /sys/fs/cgroup)" = cgroup2fs
         check "[$h] kernel config readable" -- pve_kernel_config_usable "$h"
         check "[$h] kernel modules exist ($(wc -w <<<"$HOST_MODULES") names from host/k8s-modules.conf)" -- pve_no_missing_modules "$h"
-        check "[$h] modules persist at boot (/etc/modules-load.d/90-lxdkube.conf matches)" \
-            -- pve_installed_copy_matches "$h" "$ROOT/host/k8s-modules.conf" /etc/modules-load.d/90-lxdkube.conf
-        check "[$h] host sysctl persists at boot (/etc/sysctl.d/90-lxdkube.conf matches)" \
-            -- pve_installed_copy_matches "$h" "$ROOT/host/pve-sysctl.conf" /etc/sysctl.d/90-lxdkube.conf
+        check "[$h] modules persist at boot (/etc/modules-load.d/90-lxc-k0s.conf matches)" \
+            -- pve_installed_copy_matches "$h" "$ROOT/host/k8s-modules.conf" /etc/modules-load.d/90-lxc-k0s.conf
+        check "[$h] host sysctl persists at boot (/etc/sysctl.d/90-lxc-k0s.conf matches)" \
+            -- pve_installed_copy_matches "$h" "$ROOT/host/pve-sysctl.conf" /etc/sysctl.d/90-lxc-k0s.conf
         check "[$h] fs.inotify.max_user_instances >= 8192" -- ge "$(host_run "$h" sysctl -n fs.inotify.max_user_instances)" 8192
         check "[$h] fs.inotify.max_user_watches >= 524288" -- ge "$(host_run "$h" sysctl -n fs.inotify.max_user_watches)" 524288
         check "[$h] net.netfilter.nf_conntrack_max >= 131072" \
@@ -190,8 +190,8 @@ else
     check "cgroup v2 (unified hierarchy)" -- test "$(stat -fc %T /sys/fs/cgroup)" = cgroup2fs
     check "kernel config readable" -- kernel_config_usable
     check "kernel modules exist on host ($(wc -w <<<"$HOST_MODULES") names from host/k8s-modules.conf)" -- no_missing_modules
-    check "they are loaded at every boot (/etc/modules-load.d/90-lxdkube.conf matches)" -- installed_copy_matches "$ROOT/host/k8s-modules.conf" /etc/modules-load.d/90-lxdkube.conf
-    check "host sysctls persist across reboots (/etc/sysctl.d/90-lxdkube.conf matches)" -- installed_copy_matches "$ROOT/host/host-sysctl.conf" /etc/sysctl.d/90-lxdkube.conf
+    check "they are loaded at every boot (/etc/modules-load.d/90-lxc-k0s.conf matches)" -- installed_copy_matches "$ROOT/host/k8s-modules.conf" /etc/modules-load.d/90-lxc-k0s.conf
+    check "host sysctls persist across reboots (/etc/sysctl.d/90-lxc-k0s.conf matches)" -- installed_copy_matches "$ROOT/host/host-sysctl.conf" /etc/sysctl.d/90-lxc-k0s.conf
     check "fs.inotify.max_user_instances >= 8192" -- ge "$(sysctl -n fs.inotify.max_user_instances)" 8192
     check "fs.inotify.max_user_watches >= 524288" -- ge "$(sysctl -n fs.inotify.max_user_watches)" 524288
     # One limit for every network namespace, and the masters cannot change it: kube-proxy's floor

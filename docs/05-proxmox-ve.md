@@ -6,22 +6,22 @@ containers (`lxc-pve` / `pct`), without installing `incus` on PVE hosts (which c
 
 ## Configuration
 
-Copy or edit `cluster.pve.env` and pass `LXDKUBE_ENV=./cluster.pve.env`:
+Copy or edit `cluster.pve.env` and pass `LXC_K0S_ENV=./cluster.pve.env`:
 
 ```console
-LXDKUBE_ENV=./cluster.pve.env sudo -E ./lxdkube pve-init
-LXDKUBE_ENV=./cluster.pve.env sudo -E ./lxdkube create
-LXDKUBE_ENV=./cluster.pve.env sudo -E ./lxdkube prepare
-LXDKUBE_ENV=./cluster.pve.env sudo -E ./lxdkube preflight
-LXDKUBE_ENV=./cluster.pve.env sudo -E ./lxdkube bootstrap
-LXDKUBE_ENV=./cluster.pve.env sudo -E ./lxdkube validate
+LXC_K0S_ENV=./cluster.pve.env sudo -E ./lxc-k0s pve-init
+LXC_K0S_ENV=./cluster.pve.env sudo -E ./lxc-k0s create
+LXC_K0S_ENV=./cluster.pve.env sudo -E ./lxc-k0s prepare
+LXC_K0S_ENV=./cluster.pve.env sudo -E ./lxc-k0s preflight
+LXC_K0S_ENV=./cluster.pve.env sudo -E ./lxc-k0s bootstrap
+LXC_K0S_ENV=./cluster.pve.env sudo -E ./lxc-k0s validate
 ```
 
 ## Differences from the Incus backend
 
-1. **No `incus-init` on PVE hosts.** `lxdkube pve-init` installs `host/k8s-modules.conf` and
+1. **No `incus-init` on PVE hosts.** `lxc-k0s pve-init` installs `host/k8s-modules.conf` and
    `host/pve-sysctl.conf` across every unique host in `PVE_HOSTS`. `pve-sysctl.conf` pins the
-   PVE-grade inotify limits (`65536` / `4194304` / `8388608`) in `90-lxdkube.conf` so they
+   PVE-grade inotify limits (`65536` / `4194304` / `8388608`) in `90-lxc-k0s.conf` so they
    override nodes carrying `/usr/lib/sysctl.d/30-localsearch.conf` (`max_user_watches=65536`),
    and sets `net.netfilter.nf_conntrack_max = 524288`.
 2. **No host-local `/boot` bind mount.** Instead of `pct set <CTID> -mp0 /boot,mp=/boot,ro=1`

@@ -1,13 +1,13 @@
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
-  name: lxdkube-core
+  name: lxc-k0s-core
   namespace: argocd
 spec:
   project: default
   source:
     repoURL: https://github.com/m4d3bug/lxdkube-K8s.git
-    targetRevision: pve-k0s
+    targetRevision: lxc-k0s
     path: gitops/applications
     directory:
       recurse: true
