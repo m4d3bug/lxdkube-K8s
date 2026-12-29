@@ -19,6 +19,7 @@ spec:
       containers:
         - name: console
           image: quay.io/openshift/origin-console@sha256:13cc82d654ad8e7db7d723b978890e11dfc21302e84865e7d229a9ce7ba5f3f5
+          command: ["/opt/bridge/bin/bridge"]
           args:
             - --public-dir=/opt/bridge/static
             - --listen=http://0.0.0.0:9000
