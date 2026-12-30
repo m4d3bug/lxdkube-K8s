@@ -1,7 +1,9 @@
 # kube-prometheus-stack. Grafana is managed separately by grafana-operator (gitops/grafana/).
 # certgen admission Jobs and Argo CD self-heal otherwise rotate/revert the webhook CA
 # continuously and block Prometheus/Alertmanager reconciliation in this homelab.
+# Wave 2B moves the control plane to OLM; data-plane CRs and exporters stay here.
 prometheusOperator:
+  enabled: false
   tls:
     enabled: false
   admissionWebhooks:

@@ -6,6 +6,7 @@ resources:
   - metallb.yaml
   - metallb-config.yaml
   - ingress-nginx.yaml
+  - prometheus-operator.yaml
   - monitoring.yaml
   - awx-operator.yaml
   - awx.yaml
