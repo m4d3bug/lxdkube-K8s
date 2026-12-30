@@ -151,22 +151,24 @@ pve_pct() {
     host_run "$host" pct "$@" "$ctid"
 }
 
+# pve_ha_host CTID -> current HA node, or nothing before HA registration/on non-PVE hosts.
+pve_ha_host() {
+    local ctid=$1 host
+    command -v ha-manager >/dev/null 2>&1 || return 1
+    host=$(ha-manager status 2>/dev/null | awk -v sid="ct:$ctid" \
+        '$1 == "service" && $2 == sid { gsub(/[(),]/, "", $3); print $3; exit }')
+    [ -n "$host" ] || return 1
+    printf '%s\n' "$host"
+}
+
 # pve_pct_any NAME ARGS... -> like pve_pct, but NAME may also be a worker (WORKER_NAMES/
 # WORKER_PVE_HOSTS/WORKER_PVE_CTIDS, declared by create-workers). Controllers win on a
-# name collision.
+# name collision. HA's current placement wins over the initial creation layout.
 pve_pct_any() {
-    local name=$1
+    local name=$1 host ctid
     shift
-    if [ "${WORKER_NAMES+x}" = x ]; then
-        local i
-        for i in "${!WORKER_NAMES[@]}"; do
-            if [ "${WORKER_NAMES[i]}" = "$name" ]; then
-                host_run "${PVE_WORKER_HOSTS[i]}" pct "$@" "${PVE_WORKER_CTIDS[i]}"
-                return
-            fi
-        done
-    fi
-    pve_pct "$name" "$@"
+    read -r host ctid <<<"$(node_location "$name")"
+    host_run "$host" pct "$@" "$ctid"
 }
 
 # ic ARGS... -> run the container manager CLI (Incus/LXD only).
@@ -178,24 +180,7 @@ in_node() {
     shift
     [ "${1:-}" != -- ] || shift
     if is_pve; then
-        if [ "${WORKER_NAMES+x}" = x ]; then
-            local i
-            for i in "${!WORKER_NAMES[@]}"; do
-                if [ "${WORKER_NAMES[i]}" = "$name" ]; then
-                    host="${PVE_WORKER_HOSTS[i]}"
-                    ctid="${PVE_WORKER_CTIDS[i]}"
-                    if [ "$host" = local ]; then
-                        pct exec "$ctid" -- "$@"
-                    else
-                        qargs=$(printf '%q ' "$@")
-                        ssh -o BatchMode=yes "root@$host" "pct exec $ctid -- $qargs"
-                    fi
-                    return
-                fi
-            done
-        fi
-        host=$(pve_host_of "$name")
-        ctid=$(pve_ctid_of "$name")
+        read -r host ctid <<<"$(node_location "$name")"
         if [ "$host" = local ]; then
             pct exec "$ctid" -- "$@"
         else
@@ -209,16 +194,25 @@ in_node() {
 
 # node_location NAME -> prints "HOST CTID" for a controller or a worker.
 node_location() {
+    local name=$1 host='' ctid='' ha_host i
     if [ "${WORKER_NAMES+x}" = x ]; then
-        local i
         for i in "${!WORKER_NAMES[@]}"; do
-            if [ "${WORKER_NAMES[i]}" = "$1" ]; then
-                printf '%s %s\n' "${PVE_WORKER_HOSTS[i]}" "${PVE_WORKER_CTIDS[i]}"
-                return
+            if [ "${WORKER_NAMES[i]}" = "$name" ]; then
+                host=${PVE_WORKER_HOSTS[i]}
+                ctid=${PVE_WORKER_CTIDS[i]}
+                break
             fi
         done
     fi
-    printf '%s %s\n' "$(pve_host_of "$1")" "$(pve_ctid_of "$1")"
+    if [ -z "$ctid" ]; then
+        host=$(pve_host_of "$name")
+        ctid=$(pve_ctid_of "$name")
+    fi
+    if is_pve; then
+        ha_host=$(pve_ha_host "$ctid" 2>/dev/null || true)
+        [ -z "$ha_host" ] || host=$ha_host
+    fi
+    printf '%s %s\n' "$host" "$ctid"
 }
 
 # push_file NAME LOCAL REMOTE -> copy a file into container NAME (quietly).

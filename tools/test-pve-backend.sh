@@ -104,14 +104,15 @@ EOF
 cat >"$lab/bin/ssh" <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
+target=
 while [ \$# -gt 0 ]; do
     case "\$1" in
         -o) shift 2 ;;
-        root@*) shift; break ;;
+        root@*) target="\$1"; shift; break ;;
         *) shift ;;
     esac
 done
-echo "ssh \$*" >>"$lab/calls"
+echo "ssh \$target \$*" >>"$lab/calls"
 eval "\$*"
 EOF
 
@@ -126,6 +127,11 @@ cat >"$lab/bin/pvesm" <<EOF
 echo "Name Type Status Total Used Available %"
 echo "rbd-cinder rbd active 2792893009 10972241 2781920768 0.39%"
 EOF
+
+cat >"$lab/bin/ha-manager" <<'HAEOF'
+#!/usr/bin/env bash
+if [ "${HA_DYNAMIC:-}" = 1 ]; then echo 'service ct:303 (rack03, started)'; fi
+HAEOF
 
 chmod +x "$lab/bin/"*
 rm -rf "$lab/ct/301" "$lab/ct/302" "$lab/ct/303"
@@ -146,6 +152,9 @@ export LXC_K0S_ENV="$lab/cluster.pve.env"
     [ "$(pve_host_of kcp2)" = 192.168.99.32 ]
     [ "$(pve_ctid_of kcp3)" = 303 ]
     [ "$(pve_unique_hosts | wc -l | tr -d ' ')" = 5 ]
+    [ "$(node_location kcp3)" = "192.168.99.33 303" ]
+    [ "$(HA_DYNAMIC=1 node_location kcp3)" = "rack03 303" ]
+    HA_DYNAMIC=1 pve_pct_any kcp3 status >/dev/null
 
     # Exercise lifecycle calls across all three masters
     for i in 0 1 2; do
@@ -173,6 +182,7 @@ export LXC_K0S_ENV="$lab/cluster.pve.env"
     done
 )
 
+grep -q 'ssh root@rack03 pct status 303' "$lab/calls"
 grep -q 'pct exec 302 -- hostname' "$lab/calls"
 grep -q 'pct start 301' "$lab/calls"
 grep -q 'pct shutdown 302' "$lab/calls"
