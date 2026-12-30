@@ -23,6 +23,8 @@ grafana:
   enabled: false
 prometheus:
   prometheusSpec:
+    # OLM prometheus-operator v0.70.0 does not reconcile Prometheus major version 3.
+    version: v2.53.5
     retention: 15d
     storageSpec:
       volumeClaimTemplate:
