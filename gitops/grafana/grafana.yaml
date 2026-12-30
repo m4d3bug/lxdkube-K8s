@@ -7,6 +7,7 @@ metadata:
     dashboards: grafana
 spec:
   disableDefaultAdminSecret: true
+  disableDefaultSecurityContext: All
   config:
     log:
       mode: console
@@ -28,6 +29,8 @@ spec:
         spec:
           securityContext:
             fsGroup: 10001
+            runAsUser: 10001
+            runAsGroup: 10001
           containers:
             - name: grafana
               env:
