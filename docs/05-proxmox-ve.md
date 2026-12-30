@@ -71,6 +71,7 @@ the completed moves recorded under `$STATE/ha-maintenance-*.tsv` for inspection 
 
 `PVE_HA_EXTRA_CTIDS` registers existing critical CTs such as `ct:123` for HA maintenance only;
 create and destroy never manage their lifecycle. Other CTs on the source are reported as
-non-HA and deliberately left in place. HA placement is runtime state: a successful drain does
+outside repository maintenance and deliberately left in place, including existing PVE HA
+resources that are not listed in the repository configuration. HA placement is runtime state: a successful drain does
 not rewrite `PVE_HOSTS` or force failback (`pve-ha` sets `failback=0`). New layouts may remain
 in service. `restore-host` uses the last drain record and refuses unexpected placements.

@@ -76,6 +76,8 @@ host_name() {
 source_host() { echo rack05; }
 LOW_MEMORY=0
 host_run() {
+    # OpenSSH inherits and may consume the caller's stdin unless -n is used.
+    cat >/dev/null
     local host=$1
     shift
     # shellcheck disable=SC2016
@@ -96,7 +98,12 @@ host_run() {
 build_drain_plan rack05
 [ "${PLAN_SIDS[*]}" = 'ct:123 ct:303 ct:311' ]
 [ "${PLAN_TARGETS[*]}" = 'rack01 rack03 rack02' ]
-[ "$(source_non_ha_ctids rack05)" = 320 ]
+[ "$(source_unmanaged_ctids rack05)" = 320 ]
+
+ready_sample=$'monitoring grafana 1/1 Running 0 1h\nbatch job 0/1 Completed 0 1h'
+[ -z "$(print_unready_pods <<<"$ready_sample")" ]
+[ "$(print_unready_pods <<<'monitoring grafana 0/1 Running 0 1h')" = 'monitoring grafana 0/1 Running 0 1h' ]
+[ "$(print_unready_pods <<<'monitoring grafana 1/1 Pending 0 1h')" = 'monitoring grafana 1/1 Pending 0 1h' ]
 
 PLAN_SIDS=(); PLAN_SOURCES=(); PLAN_TARGETS=(); PLANNED_MIB=()
 LOW_MEMORY=1

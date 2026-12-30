@@ -5,6 +5,12 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 . lib/common.sh
 . lib/cluster.sh
 
+# create-workers.sh derives these for its own run; maintenance starts from the environment.
+if [ "${WORKER_NAMES+x}" != x ] && [ "${WORKERS+x}" = x ]; then
+    WORKER_NAMES=()
+    for pair in "${WORKERS[@]}"; do WORKER_NAMES+=("${pair%%=*}"); done
+fi
+
 ACTION=${1:-}
 SOURCE_ARG=${2:-}
 EXECUTE=0
@@ -51,7 +57,7 @@ managed_ctids() {
     if [ "${PVE_WORKER_CTIDS+x}" = x ]; then printf '%s\n' "${PVE_WORKER_CTIDS[@]}"; fi
 }
 
-source_non_ha_ctids() {
+source_unmanaged_ctids() {
     local source=$1 managed=' ' ids='' ctid
     while read -r ctid; do managed+="$ctid "; done < <(managed_ctids)
     while read -r ctid _; do
@@ -87,11 +93,15 @@ etcd_members_ready() {
     done
 }
 
+print_unready_pods() {
+    awk '$4 != "Completed" { split($3, ready, "/"); if ($4 != "Running" || ready[1] != ready[2]) print }'
+}
+
 pods_ready() {
     local bad
     bad=$(in_node "$CHECK_NODE" -- k0s kubectl --kubeconfig /var/lib/k0s/pki/admin.conf \
         --server "https://$VIP:6443" --request-timeout=10s get pods -A --no-headers 2>/dev/null \
-        | awk '$4 != "Completed" && $3 !~ /^([0-9]+)\/\1$/ { print }')
+        | print_unready_pods)
     [ -z "$bad" ] || { printf '%s\n' "$bad" >&2; return 1; }
 }
 
@@ -173,17 +183,19 @@ build_drain_plan() {
 
 build_restore_plan() {
     local source=$1 line sid from target current
+    local records=()
     [ -f "$STATE/ha-maintenance-last" ] || die "no recorded drain; restore is unavailable"
     STATE_FILE=$(cat "$STATE/ha-maintenance-last")
     [ -f "$STATE_FILE" ] || die "recorded drain state is missing: $STATE_FILE"
     grep -q "^# source=$source\$" "$STATE_FILE" || die "last drain was not for $source ($STATE_FILE)"
-    while read -r line; do
+    mapfile -t records < <(tac "$STATE_FILE")
+    for line in "${records[@]}"; do
         case "$line" in \#*|'') continue ;; esac
         IFS=$'\t' read -r sid from target <<<"$line"
         current=$(current_node "$sid")
         [ "$current" = "$target" ] || die "$sid is on ${current:-unknown}, expected recorded target $target"
         add_plan "$sid" "$target" "$from"
-    done < <(tac "$STATE_FILE")
+    done
 }
 
 print_plan() {
@@ -277,15 +289,15 @@ main() {
     source=$(source_host)
     if [ "$ACTION" = drain ]; then build_drain_plan "$source"; else build_restore_plan "$source"; fi
     print_plan
-    leftovers=$(source_non_ha_ctids "$source")
-    [ -z "$leftovers" ] || warn "non-HA containers remain on $source: $leftovers"
+    leftovers=$(source_unmanaged_ctids "$source")
+    [ -z "$leftovers" ] || warn "containers outside repository HA maintenance remain on $source: $leftovers"
     if [ "$EXECUTE" -eq 0 ]; then
         info "dry-run only; pass --yes to migrate and verify"
         return 0
     fi
     execute_plan
     "$ROOT/host/pve-ha.sh"
-    ok "$ACTION maintenance completed for $source; non-HA workloads were not moved"
+    ok "$ACTION maintenance completed for $source; unmanaged workloads were not moved"
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then main "$@"; fi
