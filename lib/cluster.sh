@@ -53,6 +53,19 @@ for pair in "${MASTERS[@]}"; do
 done
 [ "${#NODE_NAMES[@]}" -eq 3 ] || die "etcd quorum needs exactly 3 masters, got ${#NODE_NAMES[@]}"
 
+# Workers are optional, but every stage (not only create-workers) needs their names for routing.
+if [ "${WORKERS+x}" = x ]; then
+    WORKER_NAMES=()
+    WORKER_IPS=()
+    for pair in "${WORKERS[@]}"; do
+        if [[ ! $pair =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?)=([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            die "WORKERS entries must look like name=ipv4, got '$pair'"
+        fi
+        WORKER_NAMES+=("${BASH_REMATCH[1]}")
+        WORKER_IPS+=("${BASH_REMATCH[3]}")
+    done
+fi
+
 if is_pve; then
     [ "${#PVE_HOSTS[@]}" -eq 3 ] 2>/dev/null || PVE_HOSTS=("local" "local" "local")
     if [ -z "${PVE_EXTRA_HOSTS+x}" ]; then PVE_EXTRA_HOSTS=(); fi

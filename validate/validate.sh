@@ -370,7 +370,12 @@ apply_netcheck() {
     return 1
 }
 
-netcheck_ready() { [ "$(kctl -n "$NS" get daemonset netcheck -o 'jsonpath={.status.numberReady}' 2>/dev/null)" = ${#NODE_NAMES[@]} ]; }
+netcheck_ready() {
+    local status desired ready
+    status=$(kctl -n "$NS" get daemonset netcheck -o 'jsonpath={.status.desiredNumberScheduled}/{.status.numberReady}' 2>/dev/null)
+    desired=${status%/*}; ready=${status#*/}
+    [[ $desired =~ ^[1-9][0-9]*$ ]] && [ "$ready" = "$desired" ]
+}
 
 # pod_gets CLIENT TARGET ADDRESS EXPECTED_BODY -> wget inside CLIENT returns the expected body.
 pod_gets() {
@@ -385,7 +390,7 @@ clusterip_reaches_all() {
     # shellcheck disable=SC2016  # the shell inside the pod expands $1 and $i
     out=$(kctl -n "$NS" exec "$1" -- sh -c 'i=0; while [ $i -lt 30 ]; do wget -qO- -T 3 "http://$1/" || echo failed; i=$((i + 1)); done' _ "$2" 2>/dev/null \
         | sed 's/\r$//' | sort -u || true)
-    [ "$(printf '%s\n' "$out" | grep -c '^served-by ')" -eq 3 ] || { echo "responders: $(printf '%s' "$out" | tr '\n' ' ')"; return 1; }
+    [ "$(printf '%s\n' "$out" | grep -c '^served-by ')" -eq "${#P_NAME[@]}" ] || { echo "responders: $(printf '%s' "$out" | tr '\n' ' ')"; return 1; }
 }
 
 # resolves CLIENT NAME IP -> NAME resolves to IP inside CLIENT.
@@ -406,7 +411,7 @@ single_iptables_backend() {
 stage_connectivity() {
     local i j cip pods expected
     ensure_namespace
-    info "starting one test pod per controller (DaemonSet netcheck in namespace $NS)"
+    info "starting one test pod per Kubernetes node (DaemonSet netcheck in namespace $NS)"
     render_netcheck
     apply_netcheck >/dev/null
     check "test pods, one per node, Running and Ready" -- within 240 netcheck_ready
@@ -424,7 +429,7 @@ stage_connectivity() {
 
     cip=$(kctl -n "$NS" get service netcheck -o 'jsonpath={.spec.clusterIP}')
     info "Service netcheck has ClusterIP $cip"
-    check "ClusterIP: 30 requests from one pod are spread over all three pods" -- clusterip_reaches_all "${P_NAME[0]}" "$cip"
+    check "ClusterIP: 30 requests from one pod are spread over all test pods" -- clusterip_reaches_all "${P_NAME[0]}" "$cip"
     check "ClusterIP by name inside the namespace (http://netcheck/)" -- pod_gets_service_name "${P_NAME[0]}"
     expected=$(int_to_ipv4 $(( $(ipv4_to_int "${SERVICE_CIDR%/*}") + 1 )))
     check "DNS: kubernetes.default.svc.cluster.local resolves to $expected" -- resolves "${P_NAME[0]}" kubernetes.default.svc.cluster.local. "$expected"

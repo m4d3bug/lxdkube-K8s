@@ -5,11 +5,6 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 . lib/common.sh
 . lib/cluster.sh
 
-# create-workers.sh derives these for its own run; maintenance starts from the environment.
-if [ "${WORKER_NAMES+x}" != x ] && [ "${WORKERS+x}" = x ]; then
-    WORKER_NAMES=()
-    for pair in "${WORKERS[@]}"; do WORKER_NAMES+=("${pair%%=*}"); done
-fi
 
 ACTION=${1:-}
 SOURCE_ARG=${2:-}
