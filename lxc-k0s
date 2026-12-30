@@ -6,6 +6,8 @@
 #   lxc-k0s create                 apply the node profile and launch the three controllers
 #   lxc-k0s create-workers         create the worker CTs and join them to the cluster
 #   lxc-k0s pve-ha                 reconcile PVE HA resources and anti-affinity rules
+#   lxc-k0s drain-host HOST        plan/verify managed HA evacuation (default: dry-run)
+#   lxc-k0s restore-host HOST      plan/verify reversal of the last drain (default: dry-run)
 #   lxc-k0s prepare                the pinned k0s binary in every controller
 #   lxc-k0s preflight              host + node checks; bootstrap refuses to run otherwise
 #   lxc-k0s bootstrap              k0s controller #1 -> keepalived VIP -> join controllers -> CNI
@@ -35,6 +37,8 @@ case "$stage" in
     create) require_root; exec "$ROOT/host/create-masters.sh" ;;
     create-workers) require_root; exec "$ROOT/host/create-workers.sh" ;;
     pve-ha) require_root; exec "$ROOT/host/pve-ha.sh" ;;
+    drain-host) require_root; exec "$ROOT/host/pve-maintenance.sh" drain "$@" ;;
+    restore-host) require_root; exec "$ROOT/host/pve-maintenance.sh" restore "$@" ;;
     prepare) require_root; exec "$ROOT/host/node-prepare.sh" ;;
     preflight) require_root; exec "$ROOT/host/preflight.sh" ;;
     bootstrap) require_root; exec "$ROOT/host/bootstrap.sh" ;;

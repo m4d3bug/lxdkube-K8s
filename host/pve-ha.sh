@@ -58,6 +58,10 @@ join_nodes() {
 }
 
 for ctid in "${PVE_CTIDS[@]}"; do ensure_resource "ct:$ctid"; done
+if [ "${PVE_HA_EXTRA_CTIDS+x}" = x ]; then
+    # Additional critical CTs are HA-managed here only; create/destroy never own their lifecycle.
+    for ctid in "${PVE_HA_EXTRA_CTIDS[@]}"; do ensure_resource "ct:$ctid"; done
+fi
 controller_resources="ct:${PVE_CTIDS[0]},ct:${PVE_CTIDS[1]},ct:${PVE_CTIDS[2]}"
 mapfile -t prepared_hosts < <(pve_unique_hosts)
 controller_nodes=$(join_nodes "${prepared_hosts[@]}")

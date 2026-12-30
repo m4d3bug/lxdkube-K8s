@@ -20,3 +20,5 @@ jobs:
         run: bash tools/test-bootstrap.sh
       - name: Test PVE backend
         run: bash tools/test-pve-backend.sh
+      - name: Test PVE maintenance planning
+        run: bash tools/test-pve-maintenance.sh

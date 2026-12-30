@@ -48,3 +48,29 @@ LXC_K0S_ENV=./cluster.pve.env sudo -E ./lxc-k0s validate
    hard failure/fencing triggers automatic relocation to another eligible node. To move a master
    before planned maintenance, run `ha-manager relocate <sid> <target>` explicitly. Keep the
    remaining two masters running so etcd retains 2/3 quorum during the move.
+
+## Planned host maintenance
+
+`drain-host` and `restore-host` orchestrate the HA resources registered by `pve-ha`; they do
+not replace PVE HA or move arbitrary containers. Both default to a read-only dry-run. Add
+`--yes` only after reviewing the source, targets, controller separation and memory checks.
+
+```console
+LXC_K0S_ENV=./cluster.pve.env ./lxc-k0s drain-host rack05
+LXC_K0S_ENV=./cluster.pve.env ./lxc-k0s drain-host rack05 --yes
+LXC_K0S_ENV=./cluster.pve.env ./lxc-k0s restore-host rack05
+```
+
+A drain handles `PVE_HA_EXTRA_CTIDS` first, then controllers, then workers. Controllers keep
+at least two members available and never plan onto another controller's host. Worker targets
+come from `PVE_WORKER_HOSTS`. Every move must reach `started`, and the script then checks the
+API, all three etcd members, controller/worker readiness and workload pods. `bastion-ha`
+additionally requires active nginx and an answering HTTP listener. Ceph must be `HEALTH_OK`
+before execution when the `ceph` command is available. A failure stops the sequence and leaves
+the completed moves recorded under `$STATE/ha-maintenance-*.tsv` for inspection or reversal.
+
+`PVE_HA_EXTRA_CTIDS` registers existing critical CTs such as `ct:123` for HA maintenance only;
+create and destroy never manage their lifecycle. Other CTs on the source are reported as
+non-HA and deliberately left in place. HA placement is runtime state: a successful drain does
+not rewrite `PVE_HOSTS` or force failback (`pve-ha` sets `failback=0`). New layouts may remain
+in service. `restore-host` uses the last drain record and refuses unexpected placements.
