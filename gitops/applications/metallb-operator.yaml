@@ -13,7 +13,7 @@ spec:
     path: gitops/metallb-operator
   destination:
     server: https://kubernetes.default.svc
-    namespace: operators
+    namespace: metallb-system
   syncPolicy:
     automated:
       prune: true

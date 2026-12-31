@@ -3,3 +3,4 @@ kind: Kustomization
 resources:
   - subscription.yaml
   - webhook-image-pin.yaml
+  - operatorgroup.yaml
