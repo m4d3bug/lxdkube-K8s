@@ -12,7 +12,6 @@ resources:
   - awx.yaml
   - gitlab-operator.yaml
   - gitlab.yaml
-  - gitlab-instance.yaml
   - openshift-console.yaml
   - cloudflared.yaml
   - olm-crds.yaml

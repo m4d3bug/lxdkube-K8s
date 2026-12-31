@@ -21,6 +21,8 @@ spec:
     server: https://kubernetes.default.svc
     namespace: gitlab
   syncPolicy:
-    # Wave 2C: keep the old chart as rollback while the Operator adopts the release.
+    automated:
+      prune: true
+      selfHeal: true
     syncOptions:
       - CreateNamespace=true
