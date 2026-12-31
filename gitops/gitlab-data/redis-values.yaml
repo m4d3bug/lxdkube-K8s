@@ -14,3 +14,8 @@ master:
     enabled: true
     size: 5Gi
     storageClass: local-path
+commonConfiguration: 'appendonly yes
+
+  save ""
+
+  '
