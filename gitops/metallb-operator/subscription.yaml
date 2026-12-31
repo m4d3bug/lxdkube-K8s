@@ -10,3 +10,13 @@ spec:
   sourceNamespace: olm
   installPlanApproval: Manual
   startingCSV: metallb-operator.v0.14.0
+  config:
+    env:
+      - name: POD_NAME
+        valueFrom:
+          fieldRef:
+            fieldPath: metadata.name
+      - name: POD_NAMESPACE
+        valueFrom:
+          fieldRef:
+            fieldPath: metadata.namespace
