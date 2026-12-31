@@ -32,7 +32,7 @@ roleRef:
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: metallb-webhook-image-pin
+  name: metallb-webhook-image-pin-v2
   namespace: metallb-system
   annotations:
     argocd.argoproj.io/hook: PostSync
