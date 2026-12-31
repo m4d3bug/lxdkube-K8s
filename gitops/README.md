@@ -21,6 +21,7 @@
 | cert-manager | OLM (`operatorhubio-catalog`, `stable`) | Certificate management Operator installed in `operators` |
 | grafana-operator + grafana | OLM (`operatorhubio-catalog`, `v5`) + `grafana/` | Grafana and Prometheus datasource managed via CRs (`.24` + Ingress) |
 | prometheus-operator + monitoring | OLM (`operatorhubio-catalog`, `beta`, Manual) + kube-prometheus-stack | OLM controls reconciliation; existing CRs, rules, exporters and PVCs remain |
+| gitlab-operator | OLM (`operatorhubio-catalog`, `stable`, Automatic, OwnNamespace) | GitLab chart lifecycle operator installed in `gitlab` |
 
 Edit values or manifests, commit and push to `pve-k0s`. Do not hand-edit live objects that Argo
 CD owns; its automated self-heal will revert them.

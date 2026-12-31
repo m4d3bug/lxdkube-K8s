@@ -10,6 +10,7 @@ resources:
   - monitoring.yaml
   - awx-operator.yaml
   - awx.yaml
+  - gitlab-operator.yaml
   - gitlab.yaml
   - openshift-console.yaml
   - cloudflared.yaml
