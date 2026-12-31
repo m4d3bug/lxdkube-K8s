@@ -4,7 +4,7 @@ resources:
   - argocd-ingress.yaml
   - local-path.yaml
   - metallb-operator.yaml
-  - metallb.yaml
+  - metallb-instance.yaml
   - metallb-config.yaml
   - ingress-nginx.yaml
   - prometheus-operator.yaml

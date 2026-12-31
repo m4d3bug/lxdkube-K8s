@@ -1,16 +1,16 @@
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
-  name: metallb
+  name: metallb-instance
   namespace: argocd
   annotations:
     argocd.argoproj.io/sync-wave: "0"
 spec:
   project: default
   source:
-    repoURL: https://github.com/metallb/metallb.git
-    targetRevision: v0.16.2
-    path: config/native
+    repoURL: https://github.com/m4d3bug/lxdkube-K8s.git
+    targetRevision: lxc-k0s
+    path: gitops/metallb-instance
   destination:
     server: https://kubernetes.default.svc
     namespace: metallb-system
@@ -19,4 +19,4 @@ spec:
       prune: true
       selfHeal: true
     syncOptions:
-      - CreateNamespace=true
+      - SkipDryRunOnMissingResource=true

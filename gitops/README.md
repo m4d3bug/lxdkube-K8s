@@ -9,7 +9,7 @@
 | Application | Source | Purpose |
 |---|---|---|
 | local-path | this repository + Rancher v0.0.39 | Dynamic PVCs under `/opt/local-path-provisioner` on each worker's 200 GiB RBD disk |
-| metallb + metallb-config | MetalLB v0.16.2 + this repository | L2 service addresses `.21`, `.24`, `.25` |
+| metallb-operator + metallb-instance + metallb-config | OLM v0.14.0 + MetalLB v0.14.3 + this repository | L2 service addresses `.21`, `.24`, `.25` |
 | ingress-nginx | ingress-nginx controller v1.15.1 | HTTP ingress at `192.168.99.21` |
 | monitoring | kube-prometheus-stack 96.11.0 + `monitoring/values.yaml` | Prometheus and Alertmanager |
 | awx-operator + awx | awx-operator 2.19.1 + `awx/awx.yaml` | AWX and its PostgreSQL/projects PVCs |
