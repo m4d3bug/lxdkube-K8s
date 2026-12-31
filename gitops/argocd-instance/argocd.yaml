@@ -18,6 +18,9 @@ spec:
   sso:
     provider: dex
     dex:
-      config: "connectors: []"
+      config: 'connectors: []'
   notifications:
     enabled: true
+  namespaceManagement:
+    - name: '*'
+      allowManagedBy: true

@@ -1,0 +1,87 @@
+apiVersion: argoproj.io/v1beta1
+kind: NamespaceManagement
+metadata:
+  name: argocd
+  namespace: argocd
+spec:
+  managedBy: argocd
+---
+apiVersion: argoproj.io/v1beta1
+kind: NamespaceManagement
+metadata:
+  name: argocd
+  namespace: awx
+spec:
+  managedBy: argocd
+---
+apiVersion: argoproj.io/v1beta1
+kind: NamespaceManagement
+metadata:
+  name: argocd
+  namespace: cloudflared
+spec:
+  managedBy: argocd
+---
+apiVersion: argoproj.io/v1beta1
+kind: NamespaceManagement
+metadata:
+  name: argocd
+  namespace: gitlab
+spec:
+  managedBy: argocd
+---
+apiVersion: argoproj.io/v1beta1
+kind: NamespaceManagement
+metadata:
+  name: argocd
+  namespace: ingress-nginx
+spec:
+  managedBy: argocd
+---
+apiVersion: argoproj.io/v1beta1
+kind: NamespaceManagement
+metadata:
+  name: argocd
+  namespace: local-path-storage
+spec:
+  managedBy: argocd
+---
+apiVersion: argoproj.io/v1beta1
+kind: NamespaceManagement
+metadata:
+  name: argocd
+  namespace: metallb-system
+spec:
+  managedBy: argocd
+---
+apiVersion: argoproj.io/v1beta1
+kind: NamespaceManagement
+metadata:
+  name: argocd
+  namespace: monitoring
+spec:
+  managedBy: argocd
+---
+apiVersion: argoproj.io/v1beta1
+kind: NamespaceManagement
+metadata:
+  name: argocd
+  namespace: olm
+spec:
+  managedBy: argocd
+---
+apiVersion: argoproj.io/v1beta1
+kind: NamespaceManagement
+metadata:
+  name: argocd
+  namespace: openshift-console
+spec:
+  managedBy: argocd
+---
+apiVersion: argoproj.io/v1beta1
+kind: NamespaceManagement
+metadata:
+  name: argocd
+  namespace: operators
+spec:
+  managedBy: argocd

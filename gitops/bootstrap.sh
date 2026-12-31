@@ -98,6 +98,7 @@ fi
 
 # A fresh root app initially renders the instance Application before its CRD exists. Refresh it
 # after the Operator is ready, then wait until the seed has been adopted and all components run.
+"${KC[@]}" apply -f "$ROOT/gitops/argocd-instance/namespaces.yaml"
 "${KC[@]}" -n argocd annotate application argocd-instance argocd.argoproj.io/refresh=hard --overwrite >/dev/null
 phase=
 for _ in $(seq 1 120); do
