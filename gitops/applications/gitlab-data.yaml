@@ -1,0 +1,34 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: gitlab-data
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  project: default
+  sources:
+    - repoURL: https://charts.bitnami.com/bitnami
+      chart: postgresql
+      targetRevision: 18.12.34
+      helm:
+        valueFiles:
+          - $values/gitops/gitlab-data/postgresql-values.yaml
+    - repoURL: https://charts.bitnami.com/bitnami
+      chart: redis
+      targetRevision: 28.3.20
+      helm:
+        valueFiles:
+          - $values/gitops/gitlab-data/redis-values.yaml
+    - repoURL: https://github.com/m4d3bug/lxdkube-K8s.git
+      targetRevision: lxc-k0s
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: gitlab
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

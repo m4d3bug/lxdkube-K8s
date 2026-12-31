@@ -1,0 +1,18 @@
+image:
+  registry: docker.io
+  repository: bitnamilegacy/postgresql
+  tag: 17.6.0
+auth:
+  username: gitlab
+  database: gitlabhq_production
+  existingSecret: gitlab-postgresql-password
+  secretKeys:
+    adminPasswordKey: postgresql-postgres-password
+    userPasswordKey: postgresql-password
+metrics:
+  enabled: false
+primary:
+  persistence:
+    enabled: true
+    size: 20Gi
+    storageClass: local-path
