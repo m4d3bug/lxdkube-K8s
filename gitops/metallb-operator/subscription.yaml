@@ -1,0 +1,12 @@
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: metallb-operator
+  namespace: operators
+spec:
+  channel: beta
+  name: metallb-operator
+  source: operatorhubio-catalog
+  sourceNamespace: olm
+  installPlanApproval: Manual
+  startingCSV: metallb-operator.v0.14.0

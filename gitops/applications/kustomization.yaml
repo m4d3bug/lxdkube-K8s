@@ -3,6 +3,7 @@ kind: Kustomization
 resources:
   - argocd-ingress.yaml
   - local-path.yaml
+  - metallb-operator.yaml
   - metallb.yaml
   - metallb-config.yaml
   - ingress-nginx.yaml
