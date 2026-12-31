@@ -14,3 +14,5 @@ spec:
     env:
       - name: ALLOW_NAMESPACE_MANAGEMENT_IN_NAMESPACE_SCOPED_INSTANCES
         value: "true"
+      - name: ARGOCD_CLUSTER_CONFIG_NAMESPACES
+        value: argocd
