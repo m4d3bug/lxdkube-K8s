@@ -1,0 +1,95 @@
+apiVersion: apps.gitlab.com/v1beta1
+kind: GitLab
+metadata:
+  name: gitlab
+  namespace: gitlab
+spec:
+  chart:
+    version: 9.11.17
+    values:
+      certmanager:
+        install: false
+      certmanager-issuer:
+        email: admin@m4d3bug.com
+      installCertmanager: false
+      nginx-ingress:
+        enabled: false
+      prometheus:
+        install: false
+      openbao:
+        install: false
+      gitlab-runner:
+        install: false
+      gitlab-zoekt:
+        install: false
+      global:
+        edition: ce
+        hosts:
+          domain: apps.lxc-k0s.m4d3bug.com
+          https: false
+          ssh: 192.168.99.25
+        ingress:
+          enabled: true
+          configureCertmanager: false
+          class: nginx
+          annotations:
+            kubernetes.io/ingress.class: nginx
+          tls:
+            enabled: false
+        minio:
+          enabled: false
+        appConfig:
+          object_store:
+            enabled: true
+            proxy_download: true
+            connection:
+              secret: gitlab-object-storage
+              key: connection
+          artifacts:
+            bucket: gitlab-artifacts
+          lfs:
+            bucket: git-lfs
+          packages:
+            bucket: gitlab-packages
+          uploads:
+            bucket: gitlab-uploads
+      gitlab:
+        webservice:
+          minReplicas: 1
+          maxReplicas: 2
+        sidekiq:
+          minReplicas: 1
+          maxReplicas: 2
+        gitaly:
+          persistence:
+            enabled: true
+            size: 30Gi
+            storageClass: local-path
+        gitlab-shell:
+          service:
+            type: LoadBalancer
+            loadBalancerIP: 192.168.99.25
+      upgradeCheck:
+        enabled: false
+      postgresql:
+        install: true
+        metrics:
+          enabled: false
+        primary:
+          persistence:
+            enabled: true
+            size: 20Gi
+            storageClass: local-path
+      redis:
+        install: true
+        master:
+          persistence:
+            enabled: true
+            size: 5Gi
+            storageClass: local-path
+      registry:
+        minio:
+          redirect: false
+        storage:
+          secret: gitlab-registry-storage
+          key: config
