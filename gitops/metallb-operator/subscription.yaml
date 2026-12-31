@@ -12,11 +12,11 @@ spec:
   startingCSV: metallb-operator.v0.14.0
   config:
     env:
-      - name: POD_NAME
+      - name: METALLB_POD_NAME
         valueFrom:
           fieldRef:
             fieldPath: metadata.name
-      - name: POD_NAMESPACE
+      - name: METALLB_POD_NAMESPACE
         valueFrom:
           fieldRef:
             fieldPath: metadata.namespace
