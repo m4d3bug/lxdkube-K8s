@@ -65,7 +65,7 @@ global:
       secret: gitlab-redis-secret
       key: secret
   backups:
-    bucket: gitlab-redis-secret
+    bucket: gitlab-backups
 gitlab:
   webservice:
     minReplicas: 1
@@ -86,7 +86,7 @@ gitlab:
     backups:
       objectStorage:
         config:
-          secret: gitlab-redis-secret
+          secret: gitlab-backup-storage
           key: config
 upgradeCheck:
   enabled: false
