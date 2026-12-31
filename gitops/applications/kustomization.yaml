@@ -13,6 +13,7 @@ resources:
   - gitlab-operator.yaml
   - gitlab-data.yaml
   - gitlab.yaml
+  - gitlab-instance.yaml
   - openshift-console.yaml
   - cloudflared.yaml
   - olm-crds.yaml

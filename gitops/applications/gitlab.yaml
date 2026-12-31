@@ -21,8 +21,6 @@ spec:
     server: https://kubernetes.default.svc
     namespace: gitlab
   syncPolicy:
-    automated:
-      prune: true
-      selfHeal: true
+    # Suspended during Operator ownership handover.
     syncOptions:
       - CreateNamespace=true
