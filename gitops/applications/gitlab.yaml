@@ -10,7 +10,7 @@ spec:
   sources:
     - repoURL: https://charts.gitlab.io
       chart: gitlab
-      targetRevision: 10.2.11
+      targetRevision: 10.5.13
       helm:
         valueFiles:
           - $values/gitops/gitlab/values.yaml
