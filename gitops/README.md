@@ -12,7 +12,6 @@
 | metallb + metallb-config | MetalLB v0.16.2 + this repository | L2 service addresses `.21`, `.24`, `.25` |
 | ingress-nginx | ingress-nginx controller v1.15.1 | HTTP ingress at `192.168.99.21` |
 | monitoring | kube-prometheus-stack 96.11.0 + `monitoring/values.yaml` | Prometheus and Alertmanager |
-| gitlab | GitLab chart 9.11.17 + `gitlab/values.yaml` | GitLab CE, Gitaly, PostgreSQL, Redis and Registry |
 | awx-operator + awx | awx-operator 2.19.1 + `awx/awx.yaml` | AWX and its PostgreSQL/projects PVCs |
 | openshift-console | this repository | OKD web console with a long-lived SA token |
 | cloudflared | this repository | Cloudflare Tunnel connectors for `*.apps.lxc-k0s.m4d3bug.com` |
@@ -21,7 +20,7 @@
 | cert-manager | OLM (`operatorhubio-catalog`, `stable`) | Certificate management Operator installed in `operators` |
 | grafana-operator + grafana | OLM (`operatorhubio-catalog`, `v5`) + `grafana/` | Grafana and Prometheus datasource managed via CRs (`.24` + Ingress) |
 | prometheus-operator + monitoring | OLM (`operatorhubio-catalog`, `beta`, Manual) + kube-prometheus-stack | OLM controls reconciliation; existing CRs, rules, exporters and PVCs remain |
-| gitlab-operator | OLM (`operatorhubio-catalog`, `stable`, Automatic, OwnNamespace) | GitLab chart lifecycle operator installed in `gitlab` |
+| gitlab-operator + gitlab-instance + gitlab-data | OLM v3.7.0 + chart 10.5.13 CR + external data charts | GitLab 19.5.11, Gitaly, Registry, PostgreSQL 17 and Redis |
 
 Edit values or manifests, commit and push to `pve-k0s`. Do not hand-edit live objects that Argo
 CD owns; its automated self-heal will revert them.
