@@ -100,6 +100,18 @@ fi
 # after the Operator is ready, then wait until the seed has been adopted and all components run.
 "${KC[@]}" apply -f "$ROOT/gitops/argocd-instance/namespaces.yaml"
 "${KC[@]}" -n argocd annotate application argocd-instance argocd.argoproj.io/refresh=hard --overwrite >/dev/null
+# Operator v0.19.0 leaves the seed's legacy args in place when it adopts the Deployment.
+# Clear them only after its command is present; otherwise v3.6.7 receives a duplicate binary path.
+for _ in $(seq 1 60); do
+    command=$("${KC[@]}" -n argocd get deployment argocd-server \
+        -o jsonpath='{.spec.template.spec.containers[0].command[0]}' 2>/dev/null || true)
+    [ "$command" != argocd-server ] || break
+    sleep 5
+done
+[ "$command" = argocd-server ] || { echo "Operator did not render the Argo CD server command" >&2; exit 1; }
+"${KC[@]}" -n argocd patch deployment argocd-server --type strategic \
+    -p '{"spec":{"template":{"spec":{"containers":[{"name":"argocd-server","args":[]}]}}}}' >/dev/null
+
 phase=
 for _ in $(seq 1 120); do
     phase=$("${KC[@]}" -n argocd get argocd argocd -o jsonpath='{.status.phase}' 2>/dev/null || true)
@@ -108,4 +120,9 @@ for _ in $(seq 1 120); do
 done
 [ "$phase" = Available ] || { echo "Operator-managed Argo CD did not become Available" >&2; exit 1; }
 ok "Operator-managed Argo CD v3.6.7 is Available"
+for resource in deployment/argocd-server deployment/argocd-repo-server deployment/argocd-redis \
+    deployment/argocd-dex-server deployment/argocd-applicationset-controller \
+    deployment/argocd-notifications-controller statefulset/argocd-application-controller; do
+    "${KC[@]}" -n argocd rollout status "$resource" --timeout=300s >/dev/null
+done
 "${KC[@]}" -n argocd get applications
