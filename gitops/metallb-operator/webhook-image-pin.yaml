@@ -49,7 +49,7 @@ spec:
           command:
             - kubectl
             - -n
-            - operators
+            - metallb-system
             - patch
             - deployment/metallb-operator-webhook-server
             - --type=json
