@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cold-start Argo CD and the lxc-k0s-core app-of-apps.
+# Cold-start a temporary seed Argo CD, then let the pinned OLM Operator adopt it.
 # Run on a controller (k0s kubectl) or any host with cluster-admin kubectl.
 # Optional secret inputs, exported before a rebuild:
 #   ARGOCD_ADMIN_SECRET_FILE=/path/argocd-initial-admin-secret.yaml
@@ -33,7 +33,7 @@ restore_secret() {
     ok "restored secret $namespace/$name"
 }
 
-info "installing Argo CD v3.6.7"
+info "installing temporary seed Argo CD v3.6.7"
 "${KC[@]}" create namespace argocd --dry-run=client -o yaml | "${KC[@]}" apply -f - >/dev/null
 "${KC[@]}" -n argocd apply --server-side --force-conflicts \
     -f https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.7/manifests/install.yaml >/dev/null
@@ -75,4 +75,36 @@ fi
 info "installing the lxc-k0s-core app-of-apps"
 "${KC[@]}" apply -f "$ROOT/gitops/root-application.yaml"
 ok "Argo CD is reconciling core applications from $ROOT/gitops/applications"
+
+# The Operator subscription is Manual so later upgrades stay reviewed. Bootstrap approves only
+# the exact initial version it pins, never another InstallPlan or a floating catalog version.
+info "waiting for the pinned Argo CD Operator v0.19.0 InstallPlan"
+plan=
+for _ in $(seq 1 120); do
+    plan=$("${KC[@]}" -n operators get installplan -o json 2>/dev/null | jq -r \
+        '.items[] | select(.spec.clusterServiceVersionNames | index("argocd-operator.v0.19.0")) | .metadata.name' \
+        | head -n 1)
+    [ -z "$plan" ] || break
+    sleep 5
+done
+[ -n "$plan" ] || { echo "pinned Argo CD Operator InstallPlan did not appear" >&2; exit 1; }
+approved=$("${KC[@]}" -n operators get installplan "$plan" -o jsonpath='{.spec.approved}')
+if [ "$approved" != true ]; then
+    "${KC[@]}" -n operators patch installplan "$plan" --type merge \
+        -p '{"spec":{"approved":true}}' >/dev/null
+    ok "approved only $plan for argocd-operator.v0.19.0"
+fi
+"${KC[@]}" -n operators rollout status deployment/argocd-operator-controller-manager --timeout=300s >/dev/null
+
+# A fresh root app initially renders the instance Application before its CRD exists. Refresh it
+# after the Operator is ready, then wait until the seed has been adopted and all components run.
+"${KC[@]}" -n argocd annotate application argocd-instance argocd.argoproj.io/refresh=hard --overwrite >/dev/null
+phase=
+for _ in $(seq 1 120); do
+    phase=$("${KC[@]}" -n argocd get argocd argocd -o jsonpath='{.status.phase}' 2>/dev/null || true)
+    [ "$phase" != Available ] || break
+    sleep 5
+done
+[ "$phase" = Available ] || { echo "Operator-managed Argo CD did not become Available" >&2; exit 1; }
+ok "Operator-managed Argo CD v3.6.7 is Available"
 "${KC[@]}" -n argocd get applications

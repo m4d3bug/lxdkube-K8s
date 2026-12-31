@@ -1,0 +1,23 @@
+apiVersion: argoproj.io/v1beta1
+kind: ArgoCD
+metadata:
+  name: argocd
+  namespace: argocd
+spec:
+  image: quay.io/argoproj/argocd
+  version: v3.6.7
+  applicationSet: {}
+  ha:
+    enabled: false
+  server:
+    insecure: false
+    ingress:
+      enabled: false
+    route:
+      enabled: false
+  sso:
+    provider: dex
+    dex:
+      config: "connectors: []"
+  notifications:
+    enabled: true
